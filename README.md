@@ -61,3 +61,23 @@ lifecycle decisions.
 The screen only identifies the active mode and quit keys. Collectors, workload
 integration, incident replay, bounded metric channels, and performance
 measurements belong to later phases. No real workload mutations are performed.
+
+## Documentation
+
+The architecture and phase-by-phase implementation plan are complete; no phase
+after 00 has been implemented yet.
+
+| Start here | Contents |
+|------------|----------|
+| [MASTER-PLAN.md](MASTER-PLAN.md) | Executive summary, architecture, stack, roadmap, risks, readiness checklist |
+| [ROADMAP.md](ROADMAP.md) | Milestones, version plan, capability status board |
+| [PROGRESS.md](PROGRESS.md) | What is actually verified — and what is not |
+| [docs/architecture/](docs/architecture/) | System, modules, data flow, memory, concurrency, TUI, incident replay, security |
+| [docs/planning/](docs/planning/) | Requirements, technology evaluation, roadmap, performance budget, testing, risks, compatibility |
+| [docs/adr/](docs/adr/README.md) | Architecture decision records (0001…0013) |
+| [docs/phases/](docs/phases/) | Phase 00 (done) through Phase 10, with tasks and acceptance criteria |
+| [AGENTS.md](AGENTS.md) | Invariants and working rules for anyone changing the code |
+
+Performance figures in the planning documents are targets with stated measurement
+methodology. The only measured value so far is this phase's release binary size
+(about 1.15 MiB); resident memory, CPU, startup, and input latency are unmeasured.
