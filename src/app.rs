@@ -30,10 +30,11 @@ use crate::{
     actions::{ActionGuard, ActionOutcome, ActionRequest},
     cli::{Mode, Settings},
     clock::{Clock, RealClock},
-    collect::{ENGINE_QUEUE, run_engine_collector, CollectorConfig},
+    collect::{CollectorConfig, ENGINE_QUEUE, run_engine_collector},
     engine::{
-        discovery::{connect_source, EngineSource},
-        LifecycleAction, LifecycleEvent, short_id,
+        LifecycleAction, LifecycleEvent,
+        discovery::{EngineSource, connect_source},
+        short_id,
     },
     error::AppError,
     logs::{LOG_QUEUE, LogStreamManager},
@@ -44,8 +45,8 @@ use crate::{
     record::{
         FinaliseReason, RecordStats,
         schema::{
-            ActionBody, ContainerStatBody, DroppedBody, FindingBody, HostMetricBody,
-            InventoryBody, InventoryContainer, LifecycleBody, LogBody, RecordEvent,
+            ActionBody, ContainerStatBody, DroppedBody, FindingBody, HostMetricBody, InventoryBody,
+            InventoryContainer, LifecycleBody, LogBody, RecordEvent,
         },
     },
     terminal::{CrosstermTerminal, TerminalGuard},
@@ -109,7 +110,10 @@ fn note_first_frame() {
         return;
     };
     let ms = |mark: Option<&std::time::Instant>| -> String {
-        mark.map_or_else(|| "-".to_owned(), |t| t.duration_since(*start).as_millis().to_string())
+        mark.map_or_else(
+            || "-".to_owned(),
+            |t| t.duration_since(*start).as_millis().to_string(),
+        )
     };
     eprintln!(
         "startup_timing total_ms={} terminal_ms={} engine_ready_ms={}",
@@ -150,9 +154,8 @@ fn run_inner(settings: Settings) -> Result<(), AppError> {
     } else {
         CrosstermTerminal::default()
     };
-    let mut guard =
-        TerminalGuard::with_options(ops, settings.alt_screen, settings.mouse)
-            .map_err(|error| error.context("could not initialise terminal"))?;
+    let mut guard = TerminalGuard::with_options(ops, settings.alt_screen, settings.mouse)
+        .map_err(|error| error.context("could not initialise terminal"))?;
 
     // Catch UI panics while the guard is still alive so cleanup errors are not lost.
     let result = panic::catch_unwind(AssertUnwindSafe(|| run_ui(settings, &interrupt)));
@@ -177,10 +180,9 @@ fn run_inner(settings: Settings) -> Result<(), AppError> {
                 record_error = Some(AppError::new(format!("recording failed: {error}")));
             }
             None => {
-                let where_ = path.as_ref().map_or_else(
-                    || "stdout".to_owned(),
-                    |p| p.display().to_string(),
-                );
+                let where_ = path
+                    .as_ref()
+                    .map_or_else(|| "stdout".to_owned(), |p| p.display().to_string());
                 eprintln!(
                     "dockpulse: recording saved to {where_}: {} events, {} bytes, {} dropped, reason {}",
                     stats.events,
@@ -204,10 +206,14 @@ fn run_inner(settings: Settings) -> Result<(), AppError> {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn run_ui(
     settings: Settings,
     interrupt: &Interrupt,
-) -> (Result<(), AppError>, Option<(RecordStats, Option<std::path::PathBuf>)>) {
+) -> (
+    Result<(), AppError>,
+    Option<(RecordStats, Option<std::path::PathBuf>)>,
+) {
     let mode = settings.mode;
     let docker_host = settings.docker_host.clone();
     let engine_kind = settings.engine;
@@ -391,8 +397,7 @@ fn run_ui(
             let _ = tokio::time::timeout(Duration::from_millis(250), collector).await;
         }
         if let Some(engine_collector) = engine_collector {
-            let _ =
-                tokio::time::timeout(Duration::from_millis(250), engine_collector).await;
+            let _ = tokio::time::timeout(Duration::from_millis(250), engine_collector).await;
         }
         loop_result
     });
@@ -408,6 +413,7 @@ fn run_ui(
 /// Each iteration: interrupt check, then a biased select over input, the tick, and
 /// the frame timer. Input is drained up to [`DRAIN_LIMIT`] before one draw, and draws
 /// are spaced at least [`FRAME_BUDGET`] apart.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_loop<D>(
     state: &mut AppState,
     rx: &mut mpsc::Receiver<AppEvent>,
@@ -566,8 +572,7 @@ where
                     }
                     Effect::ActionAudit(outcome) => {
                         if let Some(recorder) = &state.recorder {
-                            recorder
-                                .record_now(&RecordEvent::Action(action_body(&outcome)));
+                            recorder.record_now(&RecordEvent::Action(action_body(&outcome)));
                         }
                     }
                     other => log_effects.push(other),
@@ -644,11 +649,8 @@ async fn run_guarded_action(
             clock.now_tick(),
         );
     };
-    let connected = tokio::time::timeout(
-        crate::collect::REQUEST_TIMEOUT,
-        connect_source(source),
-    )
-    .await;
+    let connected =
+        tokio::time::timeout(crate::collect::REQUEST_TIMEOUT, connect_source(source)).await;
     let (engine, endpoint) = match connected {
         Ok(Ok(pair)) => pair,
         Ok(Err(error)) => {
@@ -677,9 +679,7 @@ async fn run_guarded_action(
         EngineSource::Fixed(_) => format!("docker {}", endpoint.describe()),
     };
     let result = match ActionGuard::confirm(request.clone(), clock.now_tick()) {
-        Ok(guard) => {
-            crate::actions::execute(engine.as_ref(), &guard, clock.now_tick()).await
-        }
+        Ok(guard) => crate::actions::execute(engine.as_ref(), &guard, clock.now_tick()).await,
         Err(error) => Err(error),
     };
     ActionOutcome::from_result(request, label, result, clock.now_tick())
@@ -771,9 +771,7 @@ pub fn record_hook(state: &mut AppState, event: &AppEvent) {
                         health: Some(c.health.label().to_owned()),
                         compose_project: c.compose_project.clone(),
                         ports: c.ports.iter().take(8).cloned().collect(),
-                        started_at_ms: c
-                            .started_at_ms
-                            .map(|u| u.saturating_sub(rec_start_unix)),
+                        started_at_ms: c.started_at_ms.map(|u| u.saturating_sub(rec_start_unix)),
                         mem_limit: c.mem_limit,
                         restart_count: u64::from(c.restart_count),
                         exit_code: c.exit_code,
@@ -948,11 +946,7 @@ pub fn record_hook(state: &mut AppState, event: &AppEvent) {
     }
 }
 
-fn lifecycle_body(
-    ev: &LifecycleEvent,
-    rec_start_unix: u64,
-    now_rel: u64,
-) -> Option<LifecycleBody> {
+fn lifecycle_body(ev: &LifecycleEvent, rec_start_unix: u64, now_rel: u64) -> Option<LifecycleBody> {
     let (event, health) = match ev.action {
         LifecycleAction::Started => ("start", None),
         LifecycleAction::Stopped => ("stop", None),

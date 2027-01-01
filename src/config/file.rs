@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{redact_message, ConfigError, MAX_CONFIG_BYTES};
+use super::{ConfigError, MAX_CONFIG_BYTES, redact_message};
 
 /// One TOML layer as written on disk. Every field optional; unknown keys
 /// are rejected at every level.
@@ -71,7 +71,10 @@ fn path_string(path: &Path) -> String {
 
 /// The user-level config path for this platform, if a base directory is
 /// available through the environment.
-pub fn user_config_path(env: &dyn Fn(&str) -> Option<String>, home: Option<&Path>) -> Option<PathBuf> {
+pub fn user_config_path(
+    env: &dyn Fn(&str) -> Option<String>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
     #[cfg(windows)]
     {
         if let Some(appdata) = env("APPDATA").filter(|v| !v.is_empty()) {
@@ -90,9 +93,7 @@ pub fn user_config_path(env: &dyn Fn(&str) -> Option<String>, home: Option<&Path
         }
     }
     if let Some(xdg) = env("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(
-            PathBuf::from(xdg).join("dockpulse").join("config.toml"),
-        );
+        return Some(PathBuf::from(xdg).join("dockpulse").join("config.toml"));
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -126,7 +127,7 @@ pub fn load_file(path: &Path, required: bool) -> Result<Option<FileConfig>, Conf
         Err(_) => {
             return Err(ConfigError::Io {
                 path: path_string(path),
-            })
+            });
         }
     };
     if metadata.len() > MAX_CONFIG_BYTES {
@@ -142,11 +143,13 @@ pub fn load_file(path: &Path, required: bool) -> Result<Option<FileConfig>, Conf
             path: path_string(path),
         });
     }
-    parse_toml(&text).map(Some).map_err(|(line, reason)| ConfigError::Parse {
-        path: path_string(path),
-        line,
-        reason,
-    })
+    parse_toml(&text)
+        .map(Some)
+        .map_err(|(line, reason)| ConfigError::Parse {
+            path: path_string(path),
+            line,
+            reason,
+        })
 }
 
 /// Parses TOML text into a [`FileConfig`], returning a value-free
@@ -174,10 +177,10 @@ pub fn discover_layers(
         return Ok(load_file(path, true)?.into_iter().collect());
     }
     let mut layers = Vec::new();
-    if let Some(user_path) = user_config_path(env, home) {
-        if let Some(cfg) = load_file(&user_path, false)? {
-            layers.push(cfg);
-        }
+    if let Some(user_path) = user_config_path(env, home)
+        && let Some(cfg) = load_file(&user_path, false)?
+    {
+        layers.push(cfg);
     }
     let project_path = project_config_path(cwd);
     if let Some(cfg) = load_file(&project_path, false)? {
@@ -210,8 +213,7 @@ mod tests {
 
     #[test]
     fn unknown_nested_key_is_an_error() {
-        let (_, reason) =
-            parse_toml("[logs]\nnope = 3\n").expect_err("nested unknown key denied");
+        let (_, reason) = parse_toml("[logs]\nnope = 3\n").expect_err("nested unknown key denied");
         assert!(reason.contains("nope"), "{reason}");
     }
 

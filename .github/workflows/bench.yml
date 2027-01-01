@@ -1,0 +1,51 @@
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "benches/**"
+      - "scripts/bench.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  pull_request:
+    branches: [main]
+    paths:
+      - "benches/**"
+      - "scripts/bench.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bench:
+    name: micro-benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+      # Baselines in benches/baselines/ were measured in the Phase 09
+      # sandbox; GitHub-hosted runners are different hardware, so the
+      # >10% baseline comparison is not meaningful there. CI runs the
+      # benches (--no-compare) and uploads the raw output; the baseline
+      # gate stays a local/sandbox check (scripts/bench.sh).
+      - name: Run micro-benchmarks
+        run: scripts/bench.sh --no-compare | tee bench-output.txt
+      - name: Upload bench output
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-output
+          path: bench-output.txt
+          if-no-files-found: error

@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use crate::record::{
     limits::PLAYBACK_WINDOW_BYTES,
-    schema::{approx_bytes, RecordEnvelope, RecordEvent},
+    schema::{RecordEnvelope, RecordEvent, approx_bytes},
 };
 
 use super::reader::{IncidentRef, Reader};
@@ -103,16 +103,19 @@ pub struct Advance {
 
 enum Source {
     Memory(Vec<RecordEnvelope>),
-    File(Reader),
+    File(Box<Reader>),
 }
 
 impl std::fmt::Debug for Player {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Player")
-            .field("source", &match &self.source {
-                Source::Memory(events) => format!("memory({} envelopes)", events.len()),
-                Source::File(r) => format!("file({})", r.path().display()),
-            })
+            .field(
+                "source",
+                &match &self.source {
+                    Source::Memory(events) => format!("memory({} envelopes)", events.len()),
+                    Source::File(r) => format!("file({})", r.path().display()),
+                },
+            )
             .field("head_ms", &self.head_ms)
             .field("duration_ms", &self.duration_ms)
             .field("speed", &self.speed)
@@ -148,10 +151,13 @@ impl Player {
     /// `seq`/`t_ms`; a leading header envelope supplies the base time.
     pub fn new_memory(events: Vec<RecordEnvelope>, tick_ms: u64, speed: Speed) -> Self {
         let duration_ms = events.iter().map(|e| e.t_ms).max().unwrap_or(0);
-        let base_unix_ms = events.iter().find_map(|e| match &e.event {
-            RecordEvent::Header(h) => Some(h.recorded_at_ms),
-            _ => None,
-        }).unwrap_or(0);
+        let base_unix_ms = events
+            .iter()
+            .find_map(|e| match &e.event {
+                RecordEvent::Header(h) => Some(h.recorded_at_ms),
+                _ => None,
+            })
+            .unwrap_or(0);
         let incidents = events
             .iter()
             .filter_map(|e| match &e.event {
@@ -191,7 +197,7 @@ impl Player {
         let base_unix_ms = reader.header().recorded_at_ms;
         let incidents = reader.incidents().to_vec();
         Self {
-            source: Source::File(reader),
+            source: Source::File(Box::new(reader)),
             duration_ms,
             tick_ms,
             base_unix_ms,
@@ -312,8 +318,7 @@ impl Player {
         match &self.source {
             Source::Memory(events) => {
                 let upto = events.partition_point(|e| e.t_ms <= self.head_ms);
-                let drained: Vec<RecordEnvelope> =
-                    events[self.cursor..upto].to_vec();
+                let drained: Vec<RecordEnvelope> = events[self.cursor..upto].to_vec();
                 self.cursor = upto;
                 for env in drained {
                     self.note_gap(env.t_ms);
@@ -323,17 +328,13 @@ impl Player {
             Source::File(_) => {
                 self.fill_pending();
                 loop {
-                    let due = self
-                        .pending
-                        .front()
-                        .is_some_and(|e| e.t_ms <= self.head_ms);
+                    let due = self.pending.front().is_some_and(|e| e.t_ms <= self.head_ms);
                     if !due {
                         break;
                     }
                     let env = self.pending.pop_front().expect("front checked");
-                    self.pending_bytes = self
-                        .pending_bytes
-                        .saturating_sub(approx_bytes(&env.event));
+                    self.pending_bytes =
+                        self.pending_bytes.saturating_sub(approx_bytes(&env.event));
                     self.note_gap(env.t_ms);
                     applied.push(env);
                 }
@@ -362,10 +363,7 @@ impl Player {
             if self.pending_bytes >= PLAYBACK_WINDOW_BYTES {
                 break;
             }
-            let at_head = self
-                .pending
-                .back()
-                .is_some_and(|e| e.t_ms > self.head_ms);
+            let at_head = self.pending.back().is_some_and(|e| e.t_ms > self.head_ms);
             if at_head {
                 break;
             }
@@ -519,8 +517,7 @@ impl Player {
             }
             let has_beyond = beyond.is_some();
             if let Some(env) = &beyond {
-                self.pending_bytes =
-                    self.pending_bytes.saturating_add(approx_bytes(&env.event));
+                self.pending_bytes = self.pending_bytes.saturating_add(approx_bytes(&env.event));
             }
             if let Some(env) = beyond {
                 self.pending.push_back(env);
@@ -571,10 +568,7 @@ mod tests {
         p.seek_to(1_500);
         assert_eq!(p.state(), PlayState::Paused);
         assert_eq!(p.head_ms(), 1_500);
-        assert!(
-            !p.advance(10_000).moved,
-            "paused players do not advance"
-        );
+        assert!(!p.advance(10_000).moved, "paused players do not advance");
     }
 
     #[test]
@@ -607,7 +601,11 @@ mod tests {
     fn advance_reports_each_event_exactly_once() {
         let mut p = player(&[0, 500, 1_000]);
         let first = p.advance(0);
-        assert_eq!(first.applied.len(), 1, "the event at t=0 is due immediately");
+        assert_eq!(
+            first.applied.len(),
+            1,
+            "the event at t=0 is due immediately"
+        );
         assert_eq!(first.applied[0].seq, 1);
         let second = p.advance(600);
         assert_eq!(second.applied.len(), 1);

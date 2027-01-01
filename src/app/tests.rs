@@ -15,8 +15,8 @@ use super::{
 };
 use crate::{
     cli::{Mode, Settings},
-    engine::LogStreamKind,
     clock::{Clock, ManualClock},
+    engine::LogStreamKind,
     logs::LogStreamManager,
     ui::{self, theme::ThemeKind},
 };
@@ -181,10 +181,7 @@ fn demo_starts_with_the_first_frame_loaded() {
     let state = demo();
     assert_eq!(state.containers.total(), 3);
     assert!(
-        state
-            .replay
-            .as_ref()
-            .is_some_and(|p| p.head_ms() == 0),
+        state.replay.as_ref().is_some_and(|p| p.head_ms() == 0),
         "playhead starts at the first frame"
     );
 }
@@ -422,7 +419,10 @@ fn escape_clears_filter_before_leaving() {
     });
     assert!(state.containers.filter().is_active());
     update(&mut state, key(KeyCode::Esc));
-    assert!(!state.containers.filter().is_active(), "Esc clears the filter first");
+    assert!(
+        !state.containers.filter().is_active(),
+        "Esc clears the filter first"
+    );
     assert!(!state.quit, "and does not quit");
     update(&mut state, key(KeyCode::Esc));
     assert!(state.quit, "second Esc leaves");
@@ -455,7 +455,10 @@ fn filter_menu_applies_multiple_criteria() {
     update(&mut state, key(KeyCode::Char('f')));
     update(&mut state, key(KeyCode::Char(' '))); // draft: hide-stopped off
     update(&mut state, key(KeyCode::Esc));
-    assert!(state.containers.filter().hide_stopped, "cancel keeps applied value");
+    assert!(
+        state.containers.filter().hide_stopped,
+        "cancel keeps applied value"
+    );
     assert!(state.ui.overlay.is_none());
 }
 
@@ -464,10 +467,7 @@ fn mouse_click_selects_row() {
     let mut state = demo();
     update(&mut state, AppEvent::Resize(120, 30));
     update(&mut state, key(KeyCode::Char('G'))); // selection to last row
-    let last = state
-        .containers
-        .selected()
-        .map(|row| row.name.to_string());
+    let last = state.containers.selected().map(|row| row.name.to_string());
     let area = crate::ui::layout::select(120, 30).areas.table;
     // Find the api row's display line and click it (border + column header
     // precede data lines).
@@ -505,9 +505,7 @@ fn push_log_line(state: &mut AppState, stream: LogStreamKind, text: &str) {
         .expect("a selected container")
         .id
         .clone();
-    state
-        .logs
-        .push_line(LogLine::new(1_000, id, stream, text));
+    state.logs.push_line(LogLine::new(1_000, id, stream, text));
     crate::app::update::logs::recompute_visible(state);
 }
 
@@ -524,7 +522,10 @@ fn logs_panel_shows_pause_and_filter_state() {
     let text = render_to_text(&state, 120, 30);
     assert!(text.contains("[paused]"), "pause state shown:\n{text}");
     assert!(text.contains("[frozen]"), "freeze state shown:\n{text}");
-    assert!(text.contains("filter: hello"), "search state shown:\n{text}");
+    assert!(
+        text.contains("filter: hello"),
+        "search state shown:\n{text}"
+    );
 }
 
 #[test]

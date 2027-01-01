@@ -116,10 +116,7 @@ fn demo_dump_file_replays_to_same_findings_as_in_memory_demo() {
 /// DOCKER_HOST, no HOME — still exits 0 and writes the dump.
 #[test]
 fn demo_record_works_with_scrubbed_environment() {
-    let dir = std::env::temp_dir().join(format!(
-        "dockpulse-offline-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("dockpulse-offline-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let out_path = dir.join("dump.jsonl");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_dockpulse"))

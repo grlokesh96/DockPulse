@@ -31,7 +31,9 @@ pub fn sanitize_row(row: &ContainerRow) -> ContainerRow {
 
 pub fn sanitize_line(line: &LogLine) -> LogLine {
     let mut clean = line.clone();
-    clean.text = crate::logs::sanitize::sanitize(&line.text).into_owned().into();
+    clean.text = crate::logs::sanitize::sanitize(&line.text)
+        .into_owned()
+        .into();
     clean
 }
 

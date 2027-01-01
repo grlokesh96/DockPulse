@@ -3,7 +3,7 @@ Your containers. Your terminal. Complete visibility.
 
 ## Quick start
 
-DockPulse is a Rust 2024 terminal monitor. As of Phase 05, `monitor` shows
+DockPulse is a Rust 2024 terminal monitor. The `monitor` view shows
 real host metrics (CPU, memory, swap, disks, network) sampled in the
 background via `sysinfo`, plus live Docker containers (state, health, CPU,
 memory, network and block-I/O rates, lifecycle events) collected read-only
@@ -33,8 +33,10 @@ the incident timeline, where resolved findings remain. Diagnostics are
 strictly observational — nothing is restarted, executed, or claimed as a
 proven cause (exit 137 alone is never reported as a confirmed OOM kill).
 
-Prerequisites: stable Rust 1.85 or newer (the first stable release with Rust 2024
-support), plus Cargo and rustfmt/clippy for the checks below.
+Prerequisites (from source): Rust 1.95 or newer plus Cargo and
+rustfmt/clippy for the checks below. The effective MSRV is 1.95 because
+the pinned `sysinfo 0.40.5` declares `rust-version = 1.95` (see
+`docs/planning/RELEASE-AUDIT.md`). Prebuilt release archives need no Rust.
 
 ```sh
 cargo build --locked --release
@@ -78,6 +80,80 @@ gapped files in the header. See
 schema.
 
 On Windows, the corresponding executable is `target\release\dockpulse.exe`.
+
+## Installation
+
+### Supported platforms
+
+| Operating system | Architecture | Target triple | Archive | Status |
+|---|---|---|---|---|
+| Linux | x86_64 | `x86_64-unknown-linux-gnu` | `.tar.gz` | built + tested (CI; local Linux x86_64 verified) |
+| Linux | aarch64 | `aarch64-unknown-linux-gnu` | `.tar.gz` | built on a native ARM CI runner; interactive use unverified |
+| Windows | x86_64 | `x86_64-pc-windows-msvc` | `.zip` | built + tested in CI; manual terminal checklist unverified |
+| macOS | aarch64 | `aarch64-apple-darwin` | `.tar.gz` | built + tested in CI; manual terminal checklist unverified |
+| macOS | x86_64 | `x86_64-apple-darwin` | `.tar.gz` | cross-built in CI (not executed); runtime unverified |
+
+musl/static Linux builds, 32-bit targets, and BSDs are unsupported.
+See `docs/planning/COMPATIBILITY-MATRIX.md` for per-feature status
+(load average is unavailable on Windows; rootless Podman may report no
+block-I/O — both render `-`, never a fabricated zero).
+
+### Download and verify
+
+Download `dockpulse-v1.0.0-<target>.tar.gz` (Linux/macOS) or
+`dockpulse-v1.0.0-x86_64-pc-windows-msvc.zip` (Windows), plus
+`SHA256SUMS` and the CycloneDX SBOM (`dockpulse.cdx.json`), from the
+GitHub Release. Verify before installing:
+
+```sh
+# Linux / macOS (from the directory containing the downloads):
+sha256sum -c SHA256SUMS            # Linux
+shasum -a 256 -c SHA256SUMS        # macOS
+```
+
+```powershell
+# Windows (PowerShell): compare against the SHA256SUMS entry
+(Get-FileHash .\dockpulse-v1.0.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash
+```
+
+Inspect the SBOM with any CycloneDX tool, or read it as JSON; it lists
+every crate in `Cargo.lock` for this build.
+
+### Install
+
+```sh
+tar -xzf dockpulse-v1.0.0-x86_64-unknown-linux-gnu.tar.gz
+install -m 0755 dockpulse-v1.0.0-x86_64-unknown-linux-gnu/dockpulse ~/.local/bin/
+# then ensure ~/.local/bin is on your PATH
+```
+
+On Windows, extract the `.zip` and put `dockpulse.exe` in a directory on
+your `PATH` (e.g. `%USERPROFILE%\scoop\shims` if you use Scoop, or any
+folder you add via Settings → Environment Variables). On macOS the steps
+mirror Linux; there is no `.pkg` installer and no notarisation.
+
+Verify the installation:
+
+```sh
+dockpulse --version   # dockpulse 1.0.0
+dockpulse --help
+```
+
+### Uninstall
+
+Delete the `dockpulse` binary (and `dockpulse.exe` on Windows). DockPulse
+installs no services, drivers, or background components; your config
+file (`dockpulse.toml`) and recordings are yours to keep or delete.
+
+### Upgrade
+
+No earlier published DockPulse release exists, so v1.0.0 is a clean
+install. From v1.0.0 onward: download the new archive, verify its
+checksums, and replace the binary in place. Configuration files and
+`dockpulse.record/1` recordings are additive-only by design (schema `/1`
+is frozen; unknown record kinds are skipped), so existing files carry
+over. To roll back, restore the previous binary — no state migration is
+performed.
 
 ## Automation (CI)
 
@@ -300,7 +376,7 @@ unverified live) — not product claims.
 
 ## Current scope
 
-Phases 00–09: terminal lifecycle, the interactive dashboard with the offline
+Phases 00–09 (v1.0.0 release candidate, Phase 10): terminal lifecycle, the interactive dashboard with the offline
 demo, real host resource monitoring, read-only Docker/Podman engine
 monitoring, secure bounded container logs, the TOML+env configuration
 system, evidence-based diagnostics (D001–D010), incident recording/replay,
@@ -325,6 +401,7 @@ The architecture and phase-by-phase implementation plan are complete; phases
 | [AGENTS.md](AGENTS.md) | Invariants and working rules for anyone changing the code |
 
 Performance figures in the planning documents are targets with stated measurement
-methodology. Measured so far: release binary size and host-refresh cost (see
-`PROGRESS.md`); resident memory, idle CPU, startup, and input latency are
-unmeasured.
+methodology. Phase 09 measured sandbox values (binary size, RSS, idle CPU,
+startup, input latency) are recorded in
+[`docs/planning/PERFORMANCE-RESULTS.md`](docs/planning/PERFORMANCE-RESULTS.md);
+they are sandbox numbers, not guarantees on your hardware.

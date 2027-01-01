@@ -10,10 +10,7 @@ fn strips_csi_color() {
 
 #[test]
 fn strips_osc_52_clipboard() {
-    assert_eq!(
-        sanitize("\u{1b}]52;c;aGVsbG8=\u{7}visible"),
-        "visible"
-    );
+    assert_eq!(sanitize("\u{1b}]52;c;aGVsbG8=\u{7}visible"), "visible");
 }
 
 #[test]
@@ -36,7 +33,11 @@ fn strips_dcs_and_apc() {
 #[test]
 fn strips_8bit_csi_0x9b() {
     assert_eq!(sanitize("x\u{9b}31mred\u{9b}0my"), "xredy");
-    assert_eq!(sanitize("x\u{9d}52;c;evil\u{9c}y"), "xy", "8-bit OSC closed by ST");
+    assert_eq!(
+        sanitize("x\u{9d}52;c;evil\u{9c}y"),
+        "xy",
+        "8-bit OSC closed by ST"
+    );
 }
 
 #[test]
@@ -69,7 +70,11 @@ fn truncates_at_4kib_with_marker() {
     let line = "x".repeat(5_000);
     let out = truncate_line(&line, 4_102);
     assert!(out.len() <= 4_102, "within cap: {}", out.len());
-    assert!(out.contains("(+"), "marker present: ...{}", &out[out.len() - 24..]);
+    assert!(
+        out.contains("(+"),
+        "marker present: ...{}",
+        &out[out.len() - 24..]
+    );
     assert!(out.starts_with("xxxx"));
 }
 
@@ -113,16 +118,19 @@ fn hostile_fixture_has_no_escape_survivors() {
     for line in decoded.lines() {
         let clean = sanitize(line);
         assert!(!clean.contains('\u{1b}'), "ESC survived in: {clean:?}");
-        assert!(!clean.contains('\u{9b}'), "8-bit CSI survived in: {clean:?}");
-        assert!(!clean.contains('\u{9d}'), "8-bit OSC survived in: {clean:?}");
+        assert!(
+            !clean.contains('\u{9b}'),
+            "8-bit CSI survived in: {clean:?}"
+        );
+        assert!(
+            !clean.contains('\u{9d}'),
+            "8-bit OSC survived in: {clean:?}"
+        );
         assert!(!clean.contains('\0'), "NUL survived in: {clean:?}");
     }
     let all = sanitize(&decoded);
     for expected in ["red-alert", "after-osc", "after-dcs", "after-apc", "tail"] {
         assert!(all.contains(expected), "payload {expected} survives");
     }
-    assert!(
-        !all.contains("52;c"),
-        "clipboard payload stripped: {all:?}"
-    );
+    assert!(!all.contains("52;c"), "clipboard payload stripped: {all:?}");
 }

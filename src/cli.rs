@@ -6,7 +6,7 @@ use std::{
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::{
-    config::{merge::FlagOverrides, ConfigError, DiagConfig, RecordConfig, ThemeChoice, Warning},
+    config::{ConfigError, DiagConfig, RecordConfig, ThemeChoice, Warning, merge::FlagOverrides},
     logs::LogLimits,
     record::{RecordStart, Recorder},
     replay::{Reader, Speed},
@@ -574,12 +574,8 @@ impl Cli {
         cwd: &Path,
         home: Option<&Path>,
     ) -> Result<(Settings, Vec<Warning>), ConfigError> {
-        let (config, warnings) = crate::config::merge::resolve(
-            &self.flag_overrides(),
-            env,
-            cwd,
-            home,
-        )?;
+        let (config, warnings) =
+            crate::config::merge::resolve(&self.flag_overrides(), env, cwd, home)?;
         Ok((
             Settings {
                 mode: self.mode(),
@@ -802,7 +798,17 @@ mod tests {
 
     #[test]
     fn window_parse_rejects_garbage_zero_and_overflow() {
-        for bad in ["", " ", "0", "0s", "-5s", "abc", "1.5m", "25h", "99999999999999999999h"] {
+        for bad in [
+            "",
+            " ",
+            "0",
+            "0s",
+            "-5s",
+            "abc",
+            "1.5m",
+            "25h",
+            "99999999999999999999h",
+        ] {
             assert!(parse_window(bad).is_err(), "expected rejection: {bad:?}");
         }
     }
@@ -822,7 +828,13 @@ mod tests {
             use clap::CommandFactory;
             Cli::command().render_help().to_string()
         };
-        assert!(rendered.contains("check"), "help missing check:\n{rendered}");
-        assert!(rendered.contains("report"), "help missing report:\n{rendered}");
+        assert!(
+            rendered.contains("check"),
+            "help missing check:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("report"),
+            "help missing report:\n{rendered}"
+        );
     }
 }

@@ -182,7 +182,13 @@ mod tests {
 
     #[test]
     fn rejects_tls_ssh_and_empty() {
-        for raw in ["https://127.0.0.1:2376", "ssh://user@host", "", "  ", "npipe://"] {
+        for raw in [
+            "https://127.0.0.1:2376",
+            "ssh://user@host",
+            "",
+            "  ",
+            "npipe://",
+        ] {
             let err = Endpoint::parse(raw).expect_err("must reject");
             assert!(
                 matches!(err, EngineError::Incompatible(_)),

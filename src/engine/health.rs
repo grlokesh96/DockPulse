@@ -235,7 +235,10 @@ mod tests {
         let mut last = Duration::ZERO;
         for _ in 0..12 {
             last = b.next_delay();
-            assert!(last <= Duration::from_millis(36_000), "capped+jitter: {last:?}");
+            assert!(
+                last <= Duration::from_millis(36_000),
+                "capped+jitter: {last:?}"
+            );
         }
         assert!(last >= Duration::from_secs(24), "near cap: {last:?}");
     }
@@ -249,7 +252,11 @@ mod tests {
         }
         let mut c = JitterBackoff::new(8);
         let mut d = JitterBackoff::new(7);
-        assert_ne!(c.next_delay(), d.next_delay(), "different seeds differ (first draw may collide occasionally; use attempt 1)");
+        assert_ne!(
+            c.next_delay(),
+            d.next_delay(),
+            "different seeds differ (first draw may collide occasionally; use attempt 1)"
+        );
     }
 
     #[test]
@@ -277,10 +284,8 @@ mod tests {
     fn forbidden_retries_slowly_30s() {
         let mut m = HealthMachine::new();
         m.on_success(0);
-        let (snap, delay) = m.on_failure(
-            &EngineError::Forbidden("permission denied".into()),
-            1_000,
-        );
+        let (snap, delay) =
+            m.on_failure(&EngineError::Forbidden("permission denied".into()), 1_000);
         assert_eq!(delay, FORBIDDEN_RETRY);
         assert_eq!(snap.state, ConnectionState::Error);
         assert_eq!(snap.retry_after_ms, Some(30_000));

@@ -107,27 +107,28 @@ pub fn apply_engine_inventory(
     let mut rows = Vec::with_capacity(containers.len());
     for info in &containers {
         let mut row = row_from_info(info, state.engine_now_unix);
-        if let Some(existing) = state.containers.get(&info.id) {
-            if existing.stats_epoch == epoch && epoch != 0 {
-                row.cpu_pct = existing.cpu_pct;
-                row.mem_used = existing.mem_used;
-                row.mem_limit = existing.mem_limit;
-                row.mem_available = existing.mem_available;
-                row.net_rx_bps = existing.net_rx_bps;
-                row.net_tx_bps = existing.net_tx_bps;
-                row.blk_read_bps = existing.blk_read_bps;
-                row.blk_write_bps = existing.blk_write_bps;
-                row.net_rx_bytes = existing.net_rx_bytes;
-                row.net_tx_bytes = existing.net_tx_bytes;
-                row.blk_read_bytes = existing.blk_read_bytes;
-                row.blk_write_bytes = existing.blk_write_bytes;
-                row.blk_read_ops = existing.blk_read_ops;
-                row.blk_write_ops = existing.blk_write_ops;
-                row.stats_at_ms = existing.stats_at_ms;
-                row.stats_epoch = existing.stats_epoch;
-                row.trend = existing.trend;
-                row.stale = existing.stale;
-            }
+        if let Some(existing) = state.containers.get(&info.id)
+            && existing.stats_epoch == epoch
+            && epoch != 0
+        {
+            row.cpu_pct = existing.cpu_pct;
+            row.mem_used = existing.mem_used;
+            row.mem_limit = existing.mem_limit;
+            row.mem_available = existing.mem_available;
+            row.net_rx_bps = existing.net_rx_bps;
+            row.net_tx_bps = existing.net_tx_bps;
+            row.blk_read_bps = existing.blk_read_bps;
+            row.blk_write_bps = existing.blk_write_bps;
+            row.net_rx_bytes = existing.net_rx_bytes;
+            row.net_tx_bytes = existing.net_tx_bytes;
+            row.blk_read_bytes = existing.blk_read_bytes;
+            row.blk_write_bytes = existing.blk_write_bytes;
+            row.blk_read_ops = existing.blk_read_ops;
+            row.blk_write_ops = existing.blk_write_ops;
+            row.stats_at_ms = existing.stats_at_ms;
+            row.stats_epoch = existing.stats_epoch;
+            row.trend = existing.trend;
+            row.stale = existing.stale;
         }
         rows.push(sanitize::sanitize_row(&row));
     }
@@ -217,10 +218,10 @@ pub fn apply_engine_events(
                 changed |= state.containers.remove(&event.id);
             }
             LifecycleAction::OomKilled => {
-                let name = state
-                    .containers
-                    .get(&event.id)
-                    .map_or_else(|| crate::engine::short_id(&event.id), |row| row.name.to_string());
+                let name = state.containers.get(&event.id).map_or_else(
+                    || crate::engine::short_id(&event.id),
+                    |row| row.name.to_string(),
+                );
                 if let Some(row) = state.containers.row_mut(&event.id) {
                     row.oom_killed = true;
                 }
@@ -247,9 +248,7 @@ pub fn apply_engine_events(
                 if let Some(row) = state.containers.row_mut(&event.id) {
                     row.health = match event.action {
                         LifecycleAction::HealthHealthy => crate::app::state::Health::Healthy,
-                        LifecycleAction::HealthUnhealthy => {
-                            crate::app::state::Health::Unhealthy
-                        }
+                        LifecycleAction::HealthUnhealthy => crate::app::state::Health::Unhealthy,
                         _ => crate::app::state::Health::Starting,
                     };
                     changed = true;
@@ -315,7 +314,7 @@ mod tests {
     use crate::{
         app::state::{ContainerState, Health},
         cli::{Mode, Settings},
-        engine::{stats::ContainerMetrics, ConnectionState},
+        engine::{ConnectionState, stats::ContainerMetrics},
         ui::theme::ThemeKind,
     };
 
@@ -487,7 +486,10 @@ mod tests {
         hostile.status = Arc::from("Up\u{7} evil");
         apply_engine_inventory(&mut state, 1, vec![hostile], 1_060_000);
         let row = state.containers.selected().unwrap();
-        assert!(!row.name.chars().any(char::is_control), "controls neutralised");
+        assert!(
+            !row.name.chars().any(char::is_control),
+            "controls neutralised"
+        );
         assert!(row.name.contains('?'));
         assert!(!row.status.chars().any(char::is_control));
     }

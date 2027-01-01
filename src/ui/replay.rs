@@ -102,8 +102,5 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
         Line::from(Span::styled(hint.to_owned(), theme.dim)),
     ];
     let block = theme.block(title);
-    frame.render_widget(
-        Paragraph::new(lines).block(block),
-        strip,
-    );
+    frame.render_widget(Paragraph::new(lines).block(block), strip);
 }

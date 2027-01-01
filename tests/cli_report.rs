@@ -27,8 +27,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn golden() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/reports/demo_report.json")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reports/demo_report.json")
 }
 
 fn run_report(args: &[&str]) -> std::process::Output {
@@ -53,7 +52,12 @@ fn json_schema_is_stable_golden() {
         "--format",
         "json",
     ]);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let expected = std::fs::read_to_string(golden()).expect("golden fixture");
     assert_eq!(stdout_string(&out), expected);
 }
@@ -122,8 +126,16 @@ fn report_output_path_is_respected() {
         "--output",
         target.to_str().unwrap(),
     ]);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    assert!(out.stdout.is_empty(), "nothing may leak to stdout with --output");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "nothing may leak to stdout with --output"
+    );
     let written = std::fs::read_to_string(&target).unwrap();
     assert_eq!(written, std::fs::read_to_string(golden()).unwrap());
     let _ = std::fs::remove_dir_all(&dir);
@@ -174,7 +186,10 @@ fn corrupt_recording_exits_2_without_stdout_document() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty(), "execution errors emit no document");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("line"), "stderr should name the line: {stderr}");
+    assert!(
+        stderr.contains("line"),
+        "stderr should name the line: {stderr}"
+    );
 }
 
 #[test]
@@ -239,7 +254,12 @@ fn csv_escapes_hostile_names_and_masks_formulas() {
     std::fs::write(&path, format!("{header}\n{inventory}\n{end}\n")).unwrap();
 
     let out = run_report(&[path.to_str().unwrap(), "--format", "csv"]);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let text = stdout_string(&out);
     // RFC 4180 quoting: doubled quotes, embedded newline preserved.
     assert!(text.contains("\"ev,\"\"il\"\"\nname\""), "csv:\n{text}");
@@ -252,7 +272,11 @@ fn csv_escapes_hostile_names_and_masks_formulas() {
 
 #[test]
 fn text_format_is_human_readable() {
-    let out = run_report(&[fixture("demo_dump.jsonl").to_str().unwrap(), "--format", "text"]);
+    let out = run_report(&[
+        fixture("demo_dump.jsonl").to_str().unwrap(),
+        "--format",
+        "text",
+    ]);
     assert_eq!(out.status.code(), Some(0));
     let text = stdout_string(&out);
     assert!(text.contains("DockPulse report"));
@@ -324,7 +348,10 @@ fn report_findings_match_replay_findings() {
             entry.rule.code().to_owned(),
             entry.subject_label.to_string(),
         );
-        let group = replay_groups.entry(key).or_insert((entry.at_ms, entry.severity.unwrap_or(dockpulse::diag::Severity::Info)));
+        let group = replay_groups.entry(key).or_insert((
+            entry.at_ms,
+            entry.severity.unwrap_or(dockpulse::diag::Severity::Info),
+        ));
         if entry.kind == dockpulse::diag::TimelineKind::Opened {
             group.0 = group.0.min(entry.at_ms);
         }
@@ -335,11 +362,9 @@ fn report_findings_match_replay_findings() {
 
     // Report side.
     let base = settings();
-    let summary = dockpulse::report::summarize(
-        Reader::open(&fixture("demo_dump.jsonl")).unwrap(),
-        &base,
-    )
-    .unwrap();
+    let summary =
+        dockpulse::report::summarize(Reader::open(&fixture("demo_dump.jsonl")).unwrap(), &base)
+            .unwrap();
 
     assert_eq!(
         replay_groups.len(),
@@ -348,9 +373,8 @@ fn report_findings_match_replay_findings() {
         summary.findings
     );
     for finding in &summary.findings {
-        let (replay_first_seen, replay_severity) = replay_groups[
-            &(finding.rule.clone(), finding.subject.clone())
-        ];
+        let (replay_first_seen, replay_severity) =
+            replay_groups[&(finding.rule.clone(), finding.subject.clone())];
         assert_eq!(
             finding.severity, replay_severity,
             "{} {} peak severity",

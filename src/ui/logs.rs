@@ -17,8 +17,8 @@ use crate::{
         state::{AppState, Panel},
         update::logs::view_container,
     },
-    engine::{format_unix_ms, LogStreamKind},
-    logs::{sanitize, LogStreamStatus},
+    engine::{LogStreamKind, format_unix_ms},
+    logs::{LogStreamStatus, sanitize},
 };
 
 pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme) {
@@ -165,7 +165,12 @@ pub fn highlight_spans<'a>(text: &str, query_lower: &str, theme: &Theme) -> Vec<
         }
     }
     if cursor < chars.len() {
-        spans.push(Span::raw(slice_chars(text, &byte_offsets, cursor, chars.len())));
+        spans.push(Span::raw(slice_chars(
+            text,
+            &byte_offsets,
+            cursor,
+            chars.len(),
+        )));
     }
     if spans.is_empty() {
         spans.push(Span::raw(text.to_owned()));

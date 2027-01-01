@@ -9,15 +9,17 @@
 
 use std::sync::Arc;
 
-use crate::app::state::{ContainerId, ContainerRow, ContainerState, Health, LogLine, Severity, Trend};
+use crate::app::state::{
+    ContainerId, ContainerRow, ContainerState, Health, LogLine, Severity, Trend,
+};
 use crate::engine::LogStreamKind;
 use crate::metrics::HostSample;
 use crate::record::{
-    schema::{
-        ContainerStatBody, HeaderBody, HeaderHost, HeaderOptions, HostMetricBody,
-        InventoryBody, InventoryContainer, LogBody, RecordEnvelope, RecordEvent, EndBody,
-    },
     limits::SCHEMA,
+    schema::{
+        ContainerStatBody, EndBody, HeaderBody, HeaderHost, HeaderOptions, HostMetricBody,
+        InventoryBody, InventoryContainer, LogBody, RecordEnvelope, RecordEvent,
+    },
 };
 
 /// Simulated duration in seconds (12 minutes).

@@ -9,10 +9,7 @@ use ratatui::{
 };
 
 use super::help::centered;
-use crate::{
-    app::state::ContainerState,
-    ui::theme::Theme,
-};
+use crate::{app::state::ContainerState, ui::theme::Theme};
 
 pub fn render(
     frame: &mut Frame<'_>,

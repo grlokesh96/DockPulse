@@ -20,17 +20,15 @@ use super::{
 use crate::{
     cli::Mode,
     diag::{ContainerFeed, ContainerSample, DiagInputs, HealthObs, HostFeed, MountSample},
-    engine::{
-        ContainerInfo, ContainerStatUpdate, LifecycleAction, LifecycleEvent, LogStreamKind,
-    },
+    engine::{ContainerInfo, ContainerStatUpdate, LifecycleAction, LifecycleEvent, LogStreamKind},
     logs::LogLine,
     metrics::{HostSample, history::HostHistory, source::HostError},
     record::{
+        FinaliseReason,
         schema::{
             ContainerStatBody, FindingBody, HostMetricBody, LifecycleBody, RecordEnvelope,
             RecordEvent,
         },
-        FinaliseReason,
     },
     replay::Player,
     sanitize,
@@ -523,15 +521,15 @@ fn playback_tick(state: &mut AppState, dt: u64) -> (bool, Vec<Effect>) {
         if adv.moved {
             redraw = true;
         }
-        if let Some(err) = player.playback_error() {
-            if !state.replay_error_notified {
-                state.replay_error_notified = true;
-                state.notify(
-                    sanitize::sanitize_text(&format!("replay stopped: {err}")),
-                    Severity::Crit,
-                );
-                redraw = true;
-            }
+        if let Some(err) = player.playback_error()
+            && !state.replay_error_notified
+        {
+            state.replay_error_notified = true;
+            state.notify(
+                sanitize::sanitize_text(&format!("replay stopped: {err}")),
+                Severity::Crit,
+            );
+            redraw = true;
         }
         if paused {
             // Display frozen (P key): the playhead moved but nothing is
@@ -591,14 +589,14 @@ pub(crate) fn rebuild_from_replay(state: &mut AppState) {
             apply_record_event(state, env, base);
         });
         logs::recompute_visible(state);
-        if let Some(err) = player.playback_error() {
-            if !state.replay_error_notified {
-                state.replay_error_notified = true;
-                state.notify(
-                    sanitize::sanitize_text(&format!("replay stopped: {err}")),
-                    Severity::Crit,
-                );
-            }
+        if let Some(err) = player.playback_error()
+            && !state.replay_error_notified
+        {
+            state.replay_error_notified = true;
+            state.notify(
+                sanitize::sanitize_text(&format!("replay stopped: {err}")),
+                Severity::Crit,
+            );
         }
     });
     state.ui.paused = was_paused;
@@ -853,10 +851,7 @@ fn finding_from(b: &FindingBody) -> Option<crate::diag::Finding> {
     };
     let mut evidence = Evidence::new();
     for (k, v) in &b.evidence {
-        evidence.push(
-            &sanitize::sanitize_text(k),
-            sanitize::sanitize_text(v),
-        );
+        evidence.push(&sanitize::sanitize_text(k), sanitize::sanitize_text(v));
     }
     Some(Finding {
         rule,

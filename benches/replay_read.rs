@@ -3,13 +3,12 @@
 //! through the production `Reader`; seek p95 over 200 random seeks.
 //! Success: > 200 k events/s read; seek p95 < 50 ms.
 
-use std::{
-    io::Write,
-    time::Instant,
-};
+use std::{io::Write, time::Instant};
 
 use dockpulse::{
-    record::schema::{to_line, ContainerStatBody, HeaderBody, HeaderHost, HeaderOptions, RecordEvent},
+    record::schema::{
+        ContainerStatBody, HeaderBody, HeaderHost, HeaderOptions, RecordEvent, to_line,
+    },
     replay::Reader,
 };
 
@@ -108,7 +107,9 @@ fn main() {
         let pick = (seed >> 33) as usize % index.len();
         let (offset, seq_before, line_no) = index[pick];
         let start = Instant::now();
-        reader.seek_to_offset(offset, seq_before, line_no).expect("seek");
+        reader
+            .seek_to_offset(offset, seq_before, line_no)
+            .expect("seek");
         let env = reader.next_envelope().expect("read after seek");
         std::hint::black_box(env);
         samples.push(start.elapsed().as_nanos() as u64);
