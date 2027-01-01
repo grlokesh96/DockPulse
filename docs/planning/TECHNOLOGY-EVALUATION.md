@@ -93,21 +93,36 @@ Runtime overhead · Maintenance · Cross-platform · Security · Phase**.
 - **Cross-platform**: inherits crossterm.
 - **Security**: renders only sanitised strings (invariant in
   [Security §4](../architecture/SECURITY-ARCHITECTURE.md#4-terminal-escape-injection)).
-- **Phase**: 00 present; 01 spike for 0.30.
+- **Phase 01 spike `[planned]`, outcome: not adopted.** Ratatui 0.30 / Crossterm
+  0.29 needs a vendor set that was not available offline (the 0.30 crate tree was
+  not fetched), so the decision rule from PHASE-01 Task 1 could not be tested.
+  Phase 01 needs no 0.30 feature, so 0.29.0 stays. Re-evaluate at Phase 02 only if
+  a needed feature requires it.
+- **Phase**: 00 present; 01 keeps 0.29.0 (spike not run, see above).
+- **Symbols**: 0.29.0 has no `symbols/bar.rs` and no ASCII bar set. Phase 01
+  therefore ships its own glyph tables (`src/ui/theme.rs`, `src/ui/widgets/sparkline.rs`)
+  `[verified]`.
 
-### 2.4 `tokio` (add in Phase 01) — see [ADR-0005](../adr/0005-async-runtime-selection.md)
+### 2.4 `tokio` 1.50.0 (add in Phase 01, pinned `=1.50.0`) — see [ADR-0005](../adr/0005-async-runtime-selection.md)
 
-- **Purpose**: async runtime for engine I/O, timers, channels, cancellation.
-- **Why**: required by Bollard; `select!` gives the loop its structure.
-- **Lighter**: `futures` + `async-io`/`smol` — incompatible with Bollard.
-- **Features**: `rt`, `macros`, `sync`, `time`, `net`, `io-util`; dev adds
-  `test-util` for `start_paused`.
-- **Disable**: `full`, `rt-multi-thread`, `fs`, `signal`, `process`, `parking_lot`.
-- **Overhead**: current-thread runtime ~0.1 MiB `[estimate]`; a timer wake per
-  second at idle; `spawn_blocking` pool idle threads.
-- **Maintenance**: high. **Cross-platform**: yes. **Security**: `net` is needed
-  for unix/TCP sockets; no TLS.
-- **Phase**: 01.
+- **Version**: `=1.50.0` `[verified]` in `Cargo.lock`, with `tokio-macros` 2.6.1 and
+  `pin-project-lite` 0.2.19. Upstream latest (1.54.2) was **not** used: its
+  `tokio-macros ~2.7` could not be vendored in the verification environment. This is
+  a sandbox constraint, not a technical defect; move to 1.54.x when the vendor set
+  allows it `[planned]`.
+- **Purpose**: current-thread runtime, timers and bounded channels for the event loop.
+- **Why**: `select!` with `biased` gives input priority; `MissedTickBehavior` and
+  paused time make the loop testable without sleeps.
+- **Lighter**: a `std::thread` loop with `recv_timeout` would drop `select!` and paused
+  time; Phase 02+ needs async I/O, so tokio stays.
+- **Features**: `rt`, `macros`, `sync`, `time`; dev adds `test-util` for `start_paused`.
+- **Disabled**: `full`, `rt-multi-thread`, `fs`, `signal`, `process`, `parking_lot`,
+  `net`, `io-util` (not needed in Phase 01).
+- **Overhead**: one current-thread runtime and one input thread `[assumption]`; idle
+  wakes are the 100 ms tick. Memory not measured yet `[planned]` (Phase 09).
+- **Maintenance**: high. **Cross-platform**: yes `[assumption]` (Linux verified only).
+- **Security**: no network, no TLS. The reducer does no I/O and never awaits.
+- **Phase**: 01 `[verified]` (builds and tests pass).
 
 ### 2.5 `bollard` 0.22.x (add in Phase 03) — see [ADR-0006](../adr/0006-docker-podman-integration.md)
 
@@ -194,7 +209,11 @@ Runtime overhead · Maintenance · Cross-platform · Security · Phase**.
   (1 MiB) and `deny_unknown_fields`.
 - **Phase**: 04.
 
-### 2.10 `anyhow` (add in Phase 01) + `thiserror` (add in Phase 03)
+### 2.10 `anyhow` (deferred — not added in Phase 01) + `thiserror` (Phase 03)
+
+- **Phase 01 outcome `[verified]`**: `anyhow` was declared, found unused, and removed
+  from `Cargo.toml` and `Cargo.lock`. The Phase 00 `AppError` (`src/error.rs`) covers
+  the operator-facing errors, so no new error crate is needed yet.
 
 - **Purpose**: `anyhow` at the composition root (`main`, command dispatch);
   `thiserror` for subsystem errors that must be matched/rendered differently.

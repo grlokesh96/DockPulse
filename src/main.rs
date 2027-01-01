@@ -1,16 +1,14 @@
-mod app;
-mod cli;
-mod error;
-mod terminal;
+#![forbid(unsafe_code)]
 
 use std::{
+    env,
     io::{self, IsTerminal},
     process::ExitCode,
 };
 
 use clap::Parser;
 
-use crate::cli::Cli;
+use dockpulse::cli::Cli;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -24,7 +22,8 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    match app::run(mode) {
+    let settings = cli.settings(&|key| env::var(key).ok());
+    match dockpulse::app::run(settings) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("dockpulse: {error}");

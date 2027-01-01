@@ -107,12 +107,91 @@ Limitations and unmeasured stretch goals:
 
 ---
 
+## Phase 01 — Interactive dashboard and offline demo
+
+Status: **implemented, gates green on Linux x86_64**. Not merged. Branch
+`arena/8a3b3a15-dockpulse`. Native Windows and macOS runs are unverified.
+`[verified]` unless tagged otherwise.
+
+What was built:
+
+- Library target (`src/lib.rs`) with the binary as a thin shell (`src/main.rs`).
+  `#![forbid(unsafe_code)]` is set on both targets.
+- Runtime (`src/app.rs`): current-thread tokio loop, biased `select!` (input first),
+  `FRAME_BUDGET` 33 ms, `DRAIN_LIMIT` 256, 100 ms tick, input on a dedicated thread
+  behind a bounded channel. Terminal restoration is unchanged from Phase 00
+  (`TerminalGuard`, with `--no-alt-screen` support).
+- Single owner `AppState`; `update()` is the only mutator, does no I/O, and never
+  awaits. No `Mutex`, `RwLock`, or `Rc<RefCell>`.
+- Layout (`src/ui/layout.rs`): five size classes from TERMINAL-UI-DESIGN §2. The class
+  is the smaller of the width and height classes.
+- Container table with stable selection by id, sort (stable, unknown values last),
+  `/` incremental filter, and stopped-container toggle. Sorting touches only the
+  visible index.
+- Host strip with a 120-sample ring buffer and sparklines (missing samples drawn as a
+  gap, never zero).
+- Header, footer, help overlay, notices (TTL 8 s, capped at 8), themes dark / light /
+  no-color, and `--ascii`. Severity always carries a glyph and a word.
+- Keymap (`src/ui/keys.rs`): `action_for` maps keys to actions; the help overlay reads
+  `HELP_ROWS`, which is maintained by hand. `keymap_table` pins the bindings, but nothing
+  yet checks that `HELP_ROWS` matches them.
+- Replay player (`src/replay/`) and deterministic demo (`src/demo/`): 721 events over
+  720 simulated seconds, no RNG, no clock, no Docker, no network. The demo runs on the
+  same `update()` / `render()` path as monitor mode.
+- Display pause (`P`) freezes values and keeps input live; resume rebuilds the view.
+
+Test evidence:
+
+- `cargo test --locked`: 92 unit tests + 4 integration tests = **96 passed**, 0 failed.
+  Includes keymap table, Esc precedence, layout boundaries, sort / filter / selection
+  invariants, ring capacity, sanitization, demo determinism, pause, notice expiry,
+  render smoke at 40×12 / 60×16 / 80×24 / 120×30 / 160×50 / 200×60 in both modes, and
+  event-loop tests under paused time (no real sleeps, no TTY).
+- Pseudo-terminal smoke, `demo` at 120×30: exited 0 on `q`; alternate screen entered
+  and left; cursor shown on exit `[verified]`. One run; no timing claim.
+- Release binary: **1,663,864 bytes** `[measured]` (Phase 00: 1,202,760). Growth comes
+  from tokio and the Ratatui widget set.
+
+Spike decision (spec Task 1, rule: adopt 0.30 only if one crossterm version and all
+Phase 00 tests pass):
+
+- Outcome: **stayed on ratatui 0.29.0 / crossterm 0.28.1.** The 0.30 trial was not
+  executed because its crate tree could not be vendored offline, so the rule could
+  not be tested. Phase 01 needs no 0.30 feature.
+- `cargo tree --locked -i crossterm` shows one version, 0.28.1 `[verified]`.
+
+Dependency changes (all in `docs/planning/TECHNOLOGY-EVALUATION.md`):
+
+- Added `tokio` **1.50.0** `=` pin (not latest 1.54.2; vendor constraint). Dev adds
+  `test-util`.
+- `anyhow` was added, found unused, and removed again before commit.
+
+Deviations from the spec (also listed in PHASE-01 §21):
+
+- Monitor mode shows an honest "engine not connected" view, not the spec's synthetic
+  `FakeLive` data, so fake numbers are never presented as real host or Docker data.
+- Layout fuzz uses a boundary-value grid, not 0..=300 × 0..=100. The exhaustive sweep
+  took about 60 s in a debug build.
+- Tests assert rendered text; no golden snapshot files were stored.
+- The demo memory ramp ends at 451 MiB (88% of the 512 MiB limit), not 512 MiB. §5.1 is
+  internally inconsistent (phase 3 starts at 88%). Recorded in `src/demo/mod.rs`.
+- Ratatui 0.29 has no bar or ASCII symbol set module (`symbols/bar.rs` is absent).
+  Glyph tables are project code (`src/ui/theme.rs`) `[verified]`.
+
+Not measured (all `[planned]`, Phase 09): resident memory, idle CPU, time to first
+frame, input latency, and frame cost at 160×50.
+
+Not verified: MSRV 1.85 `[assumption]` (built and tested with Rust 1.88.0 only);
+Windows and macOS behaviour.
+
+---
+
 ## Phase status board
 
 | Phase | Status | Evidence / blocker |
 |-------|--------|--------------------|
 | 00 Foundation | **complete** | gates + pty smoke + 1.15 MiB binary |
-| 01 Dashboard + demo | planned | needs registry access check (Task 1) |
+| 01 Dashboard + demo | **implemented** | 96 tests, five gates, pty smoke, 1.59 MiB binary; not merged |
 | 02 Host metrics | planned | depends on 01 |
 | 03 Docker | planned | depends on 02 |
 | 04 Logs + config | planned | depends on 03 |
@@ -134,12 +213,14 @@ Limitations and unmeasured stretch goals:
 | Reverse cleanup after partial failure | verified (fake terminal) |
 | Release profile `panic=unwind`, `strip=true` | verified |
 | Binary size < 10 MiB | measured 1.15 MiB |
-| Host metrics, containers, logs, diagnostics, replay | planned |
+| Interactive dashboard, keymap, themes, ASCII, layout classes | verified (tests + pty smoke) |
+| Offline deterministic demo (replay) | verified (tests) |
+| Host metrics, containers, logs, diagnostics | planned |
 | Windows 11 / macOS behaviour | unverified |
 | RSS, idle CPU, startup, input latency | unmeasured |
 
 ## Next actions (require explicit instruction)
 
-1. Confirm registry access and toolchain (`rustc`, `cargo`, `cargo add --dry-run`).
-2. Phase 01 Task 1: Ratatui/Crossterm version spike and library-target refactor.
-3. Then Phase 01 tasks 2–8 in order, updating this file at each phase exit.
+1. Review and merge the Phase 01 PR (not merged by the agent).
+2. Phase 02: host metrics behind the `HostSource` seam (spec to be read first).
+3. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.

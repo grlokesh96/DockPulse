@@ -1,0 +1,14 @@
+//! DockPulse library target. The binary in `main.rs` is a thin shell around this crate,
+//! so tests and the demo can exercise the same reducer and renderer without a TTY.
+#![forbid(unsafe_code)]
+
+pub mod app;
+pub mod cli;
+pub mod clock;
+pub mod demo;
+pub mod error;
+pub mod metrics;
+pub mod replay;
+pub mod sanitize;
+pub mod terminal;
+pub mod ui;

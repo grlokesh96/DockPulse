@@ -263,13 +263,37 @@ cargo fmt --all -- --check && cargo check --locked --all-targets \
 
 ## 15. Acceptance criteria
 
-- [ ] Dashboard renders at 80×24, 120×30, 160×50 and shows `TooSmall` at 40×12
-- [ ] Full keymap implemented and covered by a table test
-- [ ] `demo` plays the 6-phase scenario deterministically at 1× (default speed 4× decided in Task 8)
-- [ ] Pause freezes values and keeps input live
-- [ ] Themes (dark/light/no-colour) and `--ascii` render legibly with no colour in no-colour mode
-- [ ] Phase 00 terminal guarantees still pass
-- [ ] Five gates pass
+- [x] Dashboard renders at 80×24, 120×30, 160×50 and shows `TooSmall` at 40×12 (render smoke tests)
+- [x] Full keymap implemented and covered by a table test (`keymap_table`)
+- [x] `demo` plays the 6-phase scenario deterministically (default 4×, decided in Task 8; see §21)
+- [x] Pause freezes values and keeps input live (`pause_freezes_the_replay_display_and_resume_catches_up`)
+- [x] Themes (dark/light/no-colour) and `--ascii` render legibly with no colour in no-colour mode (text-level tests; legibility on a real terminal is unverified)
+- [x] Phase 00 terminal guarantees still pass
+- [x] Five gates pass (fmt, check, clippy -D warnings, test, release build; all `--locked`)
+
+## 21. Phase 01 status and deviations
+
+Implemented on branch `arena/8a3b3a15-dockpulse`. Evidence and measurements are in
+`PROGRESS.md`. Each deviation below was a deliberate decision, not an oversight.
+
+| Spec item | What was done | Why |
+|-----------|---------------|-----|
+| Task 1 Step 2: Ratatui 0.30 spike | Not executed. Stayed on 0.29.0 / 0.28.1. | The 0.30 crate tree could not be vendored offline, so the decision rule could not be tested. No Phase 01 feature needs 0.30. |
+| Task 1 Step 1: `cargo add` tokio, anyhow | tokio pinned `=1.50.0`; anyhow added, then removed as unused. | 1.54.2 needs `tokio-macros ~2.7`, which is not vendored. |
+| Task 1 Step 3: `main` calls `run()` | `main` calls `app::run(settings)`. | Settings carry the resolved theme and alt-screen flag. |
+| Task 2: `DropCounters` | Removed. | Nothing in the loop could report drops back into state, so the counter would always read zero. |
+| Task 3: `MissedTickBehavior::Delay` | `Skip` for the tick and frame timers. | `Skip` avoids a burst of catch-up ticks after a stall. |
+| Task 4 fuzz over 0..=300 × 0..=100 | Boundary-value grid around every breakpoint. | The exhaustive sweep took about 60 s in a debug build. |
+| Task 5 `TestBackend` snapshot of 12 rows | Substring assertions; no golden files. | Stable, reviewable tests; no snapshot files in Git. |
+| Task 6 `Sparkline` adapter | Project `Spark` widget, because Ratatui 0.29's `Sparkline` has no custom glyph set. | Needs ASCII and gap glyphs. |
+| Task 7 bar / ASCII symbol set | Project glyph tables in `src/ui/theme.rs`. | Ratatui 0.29 has no `symbols/bar.rs` and no ASCII bar set. |
+| Task 7 theme override by `NO_COLOR` | `NO_COLOR` is resolved in `cli.rs` through an injected env lookup. | Testable without touching the process environment. |
+| Task 8 `FakeLive` for monitor mode | Monitor shows the "engine not connected" view, with no synthetic data. | Never present fake numbers as real host or Docker data. |
+| Task 8 demo memory 210 → 512 MiB | Ramp ends at 451 MiB (88% of the 512 MiB limit). | §5.1 says both "→512 MiB" and "88% of limit at 7:00". Phase 3 starts at 88%, so the handover must match. |
+| Task 8 `demo_runs_without_engine` guard | Demo never constructs an engine; it is not enforced by a type guard. | Phase 01 has no engine type yet. Phase 02 adds the `Engine` seam. |
+
+Open items carried to later phases `[planned]`: engine and host collectors (Phase 02),
+Docker integration (Phase 03), and the performance measurements (Phase 09).
 
 ## 16. Definition of done
 

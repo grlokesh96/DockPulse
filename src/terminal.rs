@@ -57,16 +57,24 @@ pub struct TerminalGuard<T: TerminalOps> {
     alternate_screen: bool,
     cursor_hidden: bool,
     cleaned_up: bool,
+    use_alternate_screen: bool,
 }
 
 impl<T: TerminalOps> TerminalGuard<T> {
     pub fn new(ops: T) -> Result<Self, AppError> {
+        Self::with_options(ops, true)
+    }
+
+    /// `alternate_screen = false` skips only the screen switch (`--no-alt-screen`);
+    /// raw mode and cursor restoration still run.
+    pub fn with_options(ops: T, alternate_screen: bool) -> Result<Self, AppError> {
         let mut guard = Self {
             ops,
             raw_mode: false,
             alternate_screen: false,
             cursor_hidden: false,
             cleaned_up: false,
+            use_alternate_screen: alternate_screen,
         };
 
         if let Err(error) = guard.initialize() {
@@ -82,10 +90,12 @@ impl<T: TerminalOps> TerminalGuard<T> {
             .enable_raw_mode()
             .map_err(|error| error.context("could not enable raw mode"))?;
 
-        self.alternate_screen = true;
-        self.ops
-            .enter_alternate_screen()
-            .map_err(|error| error.context("could not enter alternate screen"))?;
+        if self.use_alternate_screen {
+            self.alternate_screen = true;
+            self.ops
+                .enter_alternate_screen()
+                .map_err(|error| error.context("could not enter alternate screen"))?;
+        }
 
         self.cursor_hidden = true;
         self.ops
@@ -293,6 +303,24 @@ mod tests {
                 "hide_cursor",
                 "show_cursor",
                 "leave_alternate_screen",
+                "disable_raw_mode",
+            ],
+        );
+    }
+
+    #[test]
+    fn no_alternate_screen_skips_screen_switch_but_keeps_raw_mode() {
+        let (terminal, events) = fake(None);
+        let mut guard = TerminalGuard::with_options(terminal, false).expect("setup should succeed");
+
+        guard.cleanup().expect("cleanup should succeed");
+
+        assert_events(
+            &events,
+            &[
+                "enable_raw_mode",
+                "hide_cursor",
+                "show_cursor",
                 "disable_raw_mode",
             ],
         );
