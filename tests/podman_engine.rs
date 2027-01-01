@@ -261,20 +261,26 @@ fn discovery_reports_all_candidates_when_none_work() {
 
 #[test]
 fn discovery_validates_socket_file_presence() {
-    let unique = format!(
-        "/tmp/dockpulse-sock-check-{}-{}.sock",
+    // NOTE: probe file lives under temp_dir(), not a hardcoded "/tmp/…"
+    // path — a rooted "/tmp" does not exist on Windows (it resolves to
+    // `\tmp` on the current drive), which failed this test in CI there.
+    let unique_name = format!(
+        "dockpulse-sock-check-{}-{}.sock",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     );
-    assert!(!socket_exists(&unique), "missing socket is not a candidate");
+    let unique = std::env::temp_dir().join(unique_name);
+    let unique_str = unique.to_str().expect("temp path is UTF-8");
+    assert!(!socket_exists(unique_str), "missing socket is not a candidate");
     std::fs::write(&unique, b"").expect("create probe file");
-    assert!(socket_exists(&unique), "present path counts as a candidate");
+    assert!(socket_exists(unique_str), "present path counts as a candidate");
     let _ = std::fs::remove_file(&unique);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn unavailable_podman_socket_is_an_actionable_error() {
     let source = EngineSource::Fixed(Ok(Endpoint::Unix(
@@ -285,6 +291,23 @@ async fn unavailable_podman_socket_is_an_actionable_error() {
         Err(EngineError::Unavailable(_) | EngineError::Forbidden(_)) => {}
         Err(other) => panic!("expected reachability error, got {other:?}"),
         Ok(_) => panic!("a nonexistent socket must not connect"),
+    }
+}
+
+/// On non-Unix platforms a Unix endpoint is rejected up front as
+/// incompatible ("unix sockets are not available on this platform") —
+/// that is the actionable outcome there, and the production mapping
+/// is deliberate (see `engine::docker::connect_raw`).
+#[cfg(not(unix))]
+#[tokio::test]
+async fn unavailable_unix_endpoint_is_incompatible_off_unix() {
+    let source = EngineSource::Fixed(Ok(Endpoint::Unix(
+        "/nonexistent/dockpulse/podman.sock".into(),
+    )));
+    match connect_source(&source).await {
+        Err(EngineError::Incompatible(_)) => {}
+        Err(other) => panic!("expected Incompatible, got {other:?}"),
+        Ok(_) => panic!("a Unix endpoint must not connect off Unix"),
     }
 }
 
