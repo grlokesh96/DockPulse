@@ -636,6 +636,46 @@ envelope `{v, seq, t_ms, kind, …}`; additive changes only, `/2` reserved).
 
 ---
 
+## Phase 07 — Automation and CI-friendly output
+
+**Implemented.** `check` (live window or `--from <recording>`) and
+`report` (recording → text/JSON/CSV) run headless with the shared
+exit-code contract `0` passed / `1` violated / `2` invalid, missing
+evidence, or execution error (`src/error.rs::Outcome`, one mapping).
+
+- `check`: production collector window (hard deadline
+  max(window, samples×interval)+2s) or the Phase 06 streaming pass;
+  `--fail-on any|critical|unhealthy` (default critical); JSON schema
+  `dockpulse.check/1`; text format for humans. Execution errors emit
+  no stdout document; insufficient evidence renders
+  `outcome:"insufficient_evidence"` and exits 2.
+- `report`: schema `dockpulse.report/1` (golden-pinned at
+  `tests/fixtures/reports/demo_report.json`), RFC 4180 CSV with
+  formula-injection guard and `\n` endings, and a text summary.
+  Findings come from the identical reducer pass replay uses
+  (cross-checked in `tests/cli_report.rs`).
+- 61 new tests: exit-code matrix (unit + binary spawns), stdout
+  purity (no ANSI), JSON/CSV golden + escaping/hostile-name fixtures,
+  MockEngine live-window evaluation, deadline enforcement, and
+  tick-cadence equivalence with replay.
+- Interpretation notes (documented in README): `report --format`
+  defaults to `text` (PRD shows it unbracketed; every documented
+  invocation passes it explicitly); `--window` accepts `30s`/`2m`/`1h`
+  or bare seconds; completeness emits a third value `missing_end`
+  alongside PRD's `complete|truncated`; live-window `report` (plan
+  Goal prose) is not implemented — tasks/PRD/acceptance scope
+  `report` to recordings.
+- Known limitations: duration-based rules need their accumulation
+  windows (a short `--window` catches count/event/state policies
+  first); at replay speeds ≠1× the TUI's finding timestamps compress
+  against recorded time (pre-existing Phase 06 behaviour; report
+  always stamps recorded-time ms).
+- Release binary 5,355,848 B (~5.11 MiB). fmt/clippy/audit/deny
+  binaries remain unavailable in the sandbox (`cargo check
+  --all-targets` clean, zero warnings).
+
+---
+
 ## Phase status board
 
 | Phase | Status | Evidence / blocker |
@@ -647,7 +687,7 @@ envelope `{v, seq, t_ms, kind, …}`; additive changes only, `/2` reserved).
 | 04 Logs + config | **implemented** | 297 tests, PTY smokes, 4.41 MiB binary; live-daemon log path unverified (no socket in sandbox); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 05 Diagnostics | **implemented** | 349 tests, PTY smokes, 4.47 MiB binary; thresholds partly config-defaulted where the PRD is silent (see Phase 05 section); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 06 Record/replay | **implemented** | 401 tests, schema `/1` frozen, 4.83 MiB binary; R-1…R-15 pinned by `tests/record_replay.rs` + `tests/replay_offline.rs`; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
-| 07 Automation | planned | depends on 06 |
+| 07 Automation | **implemented** | 462 tests, 5.11 MiB binary; exit-code matrix + golden JSON + CSV escaping pinned by `tests/cli_check.rs` + `tests/cli_report.rs`; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 08 Podman + actions | planned | depends on 03/07 |
 | 09 Performance | planned | depends on 02–07 |
 | 10 Release | planned | depends on all |
@@ -662,7 +702,7 @@ envelope `{v, seq, t_ms, kind, …}`; additive changes only, `/2` reserved).
 | Terminal restore: normal, error, Ctrl+C, SIGINT, panic | verified (Linux x86_64) |
 | Reverse cleanup after partial failure | verified (fake terminal) |
 | Release profile `panic=unwind`, `strip=true` | verified |
-| Binary size < 10 MiB | measured 4.83 MiB (Phase 06) |
+| Binary size < 10 MiB | measured 5.11 MiB (Phase 07) |
 | Interactive dashboard, keymap, themes, ASCII, layout classes | verified (tests + pty smoke) |
 | Offline deterministic demo (replay) | verified (tests) |
 | Host metrics (CPU/mem/swap/disk/network) | verified (Linux x86_64 container; mocked-source tests for gaps/caps/resets) |
@@ -682,8 +722,8 @@ envelope `{v, seq, t_ms, kind, …}`; additive changes only, `/2` reserved).
    chatty-container log check, `cargo fmt --check`,
    `cargo clippy --locked --all-targets -- -D warnings`,
    `cargo audit --deny warnings`, `cargo deny check`.
-3. Phase 07: `report`/`check` automation on the frozen `/1` reader
-   (R-11/R-12) — findings and timeline are already in the recording;
+3. Phase 08 (Podman + guarded actions) and Phase 09 (performance
+   gates; `check`/`run_headless` and the `/1` fixtures are its inputs).
    `tests/fixtures/diag/demo_timeline.json` remains the shared findings
    contract.
 4. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.

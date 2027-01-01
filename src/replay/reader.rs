@@ -173,6 +173,10 @@ pub struct Reader {
     ignored_kinds: u64,
     nonmonotonic: u64,
     truncated: bool,
+    /// The file ends mid-line (subset of `truncated`); distinguishes a
+    /// cut tail (`Completeness::Truncated`) from clean lines that
+    /// simply lack an `end` record (`Completeness::MissingEnd`).
+    tail_truncated: bool,
     end_reason: Option<String>,
     incidents: Vec<IncidentRef>,
     final_last_seq: u64,
@@ -434,6 +438,7 @@ impl Reader {
             ignored_kinds,
             nonmonotonic,
             truncated,
+            tail_truncated,
             end_reason,
             incidents,
             final_last_seq,
@@ -480,6 +485,11 @@ impl Reader {
 
     pub const fn truncated(&self) -> bool {
         self.truncated
+    }
+
+    /// True when the file ends with a partial final line.
+    pub const fn tail_truncated(&self) -> bool {
+        self.tail_truncated
     }
 
     pub fn end_reason(&self) -> Option<&str> {

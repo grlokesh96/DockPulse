@@ -61,8 +61,8 @@ socket, collector, or network is involved, and nothing in the file is
 trusted until validated:
 
 ```sh
-# record for at most 10 minutes (Ctrl+C stops sooner, cleanly):
-./target/release/dockpulse record --duration 10m --output incident.jsonl
+# record for at most 600 seconds (Ctrl+C stops sooner, cleanly):
+./target/release/dockpulse record --duration 600 --output incident.jsonl
 # replay with playback controls (Space, Left/Right, ,/. speed, t scrubber):
 ./target/release/dockpulse replay incident.jsonl
 # dump the embedded demo scenario as a recording (byte-identical):
@@ -78,6 +78,73 @@ gapped files in the header. See
 schema.
 
 On Windows, the corresponding executable is `target\release\dockpulse.exe`.
+
+## Automation (CI)
+
+`check` and `report` are headless: no terminal required, no alternate
+screen, nothing drawn. Stdout carries only the requested document;
+warnings and errors go to stderr. Both work on redirected stdio in CI.
+
+```sh
+# Policy-check the live engine for a 30s window (defaults shown):
+dockpulse check --fail-on critical --format json > check.json
+
+# Policy-check a recording instead (offline, same rules):
+dockpulse check --from incident.jsonl --fail-on any --format json > check.json
+
+# Summarise a recording (JSON / CSV / text):
+dockpulse report incident.jsonl --format json > report.json
+dockpulse report incident.jsonl --format csv  > report.csv
+dockpulse report incident.jsonl --format text --output report.txt
+```
+
+`check` exit codes (the whole contract):
+
+| Exit | Meaning |
+|------|---------|
+| `0` | Evaluated with sufficient evidence; policy passed |
+| `1` | Policy violated (a finding at/above the `--fail-on` threshold, or an unhealthy running container for `--fail-on unhealthy`) |
+| `2` | Invalid usage/configuration, insufficient evidence (no containers, or no container produced a sample), or an execution error (engine unreachable, unreadable/corrupt recording) |
+
+Execution errors print no stdout document — only a stderr message — so
+a broken environment can never look like a policy finding. Insufficient
+evidence still renders a document whose `outcome` is
+`insufficient_evidence`. `--fail-on` accepts `any` (warning+), `critical`
+(default), or `unhealthy`. Live mode samples for `--window` (e.g. `30s`,
+`2m`; default 30s) or `--samples N` rounds, with a hard deadline of
+max(window, samples × interval) + 2 s. Findings observed at any point
+during the window/recording count, including ones that later resolved.
+
+`report --format json` emits the stable `dockpulse.report/1` schema
+(sorted keys, deterministic ordering, percentages rounded to 3
+decimals, no generated timestamps): `recording`, `host`, `containers`,
+`findings` (grouped by rule+subject with peak severity and evidence),
+`gaps`, and `completeness` (`complete` | `truncated` | `missing_end`).
+`--format csv` is RFC 4180 with `\n` endings: a metrics section
+(`container,image,stat,value,unit`; stats `cpu_pct_peak`, `cpu_pct_mean`,
+`mem_pct_peak`, `mem_pct_mean`, `samples`, `restarts`, `oom_kills`)
+followed by a findings section
+(`finding,rule,severity,subject,first_seen_ms,last_seen_ms,evidence`).
+CSV cells starting with `=`, `+`, `-`, or `@` are prefixed with `'` so
+reports are safe to open in spreadsheets. `restarts` counts `restart`
+lifecycle events; `oom_kills` counts OOM episodes (a `die` +
+`oom` pair within 2 s is one episode). Report findings are derived by
+the same reducer pass replay uses, so they agree with the TUI.
+
+GitHub Actions example:
+
+```yaml
+- name: DockPulse policy check
+  run: dockpulse check --fail-on critical --format json > check.json
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: dockpulse-check
+    path: check.json
+```
+
+(The check step fails on exit 1 — a policy violation — and on exit 2 —
+an environment/usage error — which is exactly the CI gate semantics.)
 
 ## Configuration
 

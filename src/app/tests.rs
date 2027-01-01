@@ -228,7 +228,9 @@ fn every_size_class_renders_without_panicking() {
         let state = match mode {
             Mode::Monitor => AppState::new(settings(Mode::Monitor)),
             Mode::Demo => demo(),
-            Mode::Record | Mode::Replay => unreachable!("size-class loop covers monitor/demo"),
+            Mode::Record | Mode::Replay | Mode::Check | Mode::Report => {
+                unreachable!("size-class loop covers monitor/demo")
+            }
         };
         for (width, height) in sizes {
             let frame = render_to_text(&state, width, height);

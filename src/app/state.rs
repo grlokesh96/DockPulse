@@ -973,7 +973,11 @@ impl AppState {
         let mut record_path: Option<std::path::PathBuf> = None;
         let mut replay_path: Option<std::path::PathBuf> = None;
         let (engine, replay, replay_clock) = match settings.mode {
-            Mode::Monitor | Mode::Record => (EngineStatus::NotConnected, None, None),
+            // Check/Report never construct AppState in these modes
+            // (headless paths substitute Monitor/Replay settings).
+            Mode::Monitor | Mode::Record | Mode::Check | Mode::Report => {
+                (EngineStatus::NotConnected, None, None)
+            }
             Mode::Demo => (
                 EngineStatus::Scripted,
                 Some(Player::new_memory(
@@ -1018,8 +1022,8 @@ impl AppState {
             }
         }
         let engine_health = match settings.mode {
-            Mode::Monitor | Mode::Record => EngineHealth::connecting(),
-            Mode::Demo | Mode::Replay => EngineHealth::disabled(),
+            Mode::Monitor | Mode::Record | Mode::Check => EngineHealth::connecting(),
+            Mode::Demo | Mode::Replay | Mode::Report => EngineHealth::disabled(),
         };
         Self {
             mode: settings.mode,

@@ -10,11 +10,12 @@ use std::{
 use clap::Parser;
 
 use dockpulse::{
-    cli::{Cli, Mode, RecordArgs, RecordRuntime, RecordSink, ReplayRuntime, Settings},
-    record::{
-        limits,
-        writer::RecordStart,
+    cli::{
+        CheckArgs, Cli, Mode, RecordArgs, RecordRuntime, RecordSink, ReportArgs, ReportFormat,
+        ReplayRuntime, Settings,
     },
+    error::{exit_code, Outcome},
+    record::{limits, writer::RecordStart},
     replay::{Reader, Speed},
 };
 
@@ -47,9 +48,19 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             eprintln!("dockpulse: {error}");
-            return ExitCode::from(2);
+            return exit_code(&Outcome::Invalid(error.to_string()));
         }
     };
+
+    // Phase 07 automation: `check` and `report` are headless — no TTY
+    // guard, no alternate screen, no frame. Stdout carries only the
+    // requested document; warnings (above) already went to stderr.
+    if let Some(args) = cli.check_args() {
+        return run_check_cli(&settings, &args);
+    }
+    if let Some(args) = cli.report_args() {
+        return run_report_cli(&settings, &args);
+    }
 
     // Mode pre-flight: validate and open recording/replay inputs before
     // the TTY guard, so bad inputs exit 2 with a precise message.
@@ -60,23 +71,26 @@ fn main() -> ExitCode {
             Ok(to_stdout) => record_to_stdout = to_stdout,
             Err(message) => {
                 eprintln!("dockpulse: {message}");
-                return ExitCode::from(2);
+                return exit_code(&Outcome::Invalid(message));
             }
         }
     }
     if mode == Mode::Replay {
         let Some(file) = cli.replay_file() else {
             eprintln!("dockpulse: replay requires a recording file");
-            return ExitCode::from(2);
+            return exit_code(&Outcome::Invalid(
+                "replay requires a recording file".into(),
+            ));
         };
         let speed = match cli.replay_speed_value() {
             Some(v) => match Speed::from_value(v) {
                 Some(s) => s,
                 None => {
-                    eprintln!(
-                        "dockpulse: --speed {v} is not supported (allowed: 0.25, 0.5, 1, 2, 4, 8)"
+                    let message = format!(
+                        "--speed {v} is not supported (allowed: 0.25, 0.5, 1, 2, 4, 8)"
                     );
-                    return ExitCode::from(2);
+                    eprintln!("dockpulse: {message}");
+                    return exit_code(&Outcome::Invalid(message));
                 }
             },
             None => Speed::FILE_DEFAULT,
@@ -91,7 +105,7 @@ fn main() -> ExitCode {
             }
             Err(error) => {
                 eprintln!("dockpulse: {error}");
-                return ExitCode::from(2);
+                return exit_code(&Outcome::Invalid(error.to_string()));
             }
         }
     }
@@ -100,10 +114,11 @@ fn main() -> ExitCode {
             match Speed::from_value(v) {
                 Some(s) => settings.demo_speed = Some(s),
                 None => {
-                    eprintln!(
-                        "dockpulse: --speed {v} is not supported (allowed: 0.25, 0.5, 1, 2, 4, 8)"
+                    let message = format!(
+                        "--speed {v} is not supported (allowed: 0.25, 0.5, 1, 2, 4, 8)"
                     );
-                    return ExitCode::from(2);
+                    eprintln!("dockpulse: {message}");
+                    return exit_code(&Outcome::Invalid(message));
                 }
             }
         }
@@ -113,11 +128,12 @@ fn main() -> ExitCode {
     // except when stdout itself is the recording stream (`--output -`):
     // then the UI draws to stderr (already validated above).
     if !io::stdin().is_terminal() || (!io::stdout().is_terminal() && !record_to_stdout) {
-        eprintln!(
-            "dockpulse: `{}` requires an interactive terminal (stdin and stdout). Run it in a terminal; --help and --version also work with redirected output.",
+        let message = format!(
+            "`{}` requires an interactive terminal (stdin and stdout). Run it in a terminal; --help and --version also work with redirected output.",
             mode.command()
         );
-        return ExitCode::from(2);
+        eprintln!("dockpulse: {message}");
+        return exit_code(&Outcome::Invalid(message));
     }
 
     match dockpulse::app::run(settings) {
@@ -196,12 +212,118 @@ fn prepare_record(settings: &mut Settings, args: &RecordArgs) -> Result<bool, St
     Ok(false)
 }
 
+/// Writes one machine-readable document to stdout (nothing else).
+fn write_stdout_document(document: &str) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(document.as_bytes())?;
+    stdout.flush()
+}
+
+/// `check` dispatch (Phase 07): evaluate, render one document to
+/// stdout, exit via the shared Outcome mapping. Execution errors go
+/// to stderr and exit 2 with no stdout document.
+fn run_check_cli(settings: &Settings, args: &CheckArgs) -> ExitCode {
+    let window = match &args.window {
+        Some(text) => match dockpulse::cli::parse_window(text) {
+            Ok(w) => w,
+            Err(message) => {
+                eprintln!("dockpulse: check: {message}");
+                return exit_code(&Outcome::Invalid(message));
+            }
+        },
+        None => dockpulse::check::DEFAULT_WINDOW,
+    };
+    let opts = dockpulse::check::CheckOptions {
+        fail_on: args.fail_on.unwrap_or_default(),
+        format: args.format.unwrap_or_default(),
+        window,
+        samples: args.samples,
+        from: args.from.clone(),
+    };
+    match dockpulse::check::run_check(&opts, settings) {
+        Err(message) => {
+            eprintln!("dockpulse: check: {message}");
+            exit_code(&Outcome::Invalid(message))
+        }
+        Ok(outcome_data) => {
+            let outcome = dockpulse::check::policy_outcome(opts.fail_on, &outcome_data);
+            let document = dockpulse::check::render_check(&opts, &outcome_data, &outcome);
+            match write_stdout_document(&document) {
+                Ok(()) => exit_code(&outcome),
+                Err(error) => {
+                    eprintln!("dockpulse: check: cannot write output: {error}");
+                    exit_code(&Outcome::Invalid("output write failed".into()))
+                }
+            }
+        }
+    }
+}
+
+/// `report` dispatch (Phase 07): summarise one recording; stdout (or
+/// `--output`) carries only the document, errors exit 2 on stderr.
+fn run_report_cli(settings: &Settings, args: &ReportArgs) -> ExitCode {
+    let path = match (&args.file, &args.from) {
+        (Some(p), None) => p.clone(),
+        (None, Some(p)) => p.clone(),
+        (Some(_), Some(_)) => {
+            let message =
+                "report takes the recording positionally or with --from, not both".to_owned();
+            eprintln!("dockpulse: report: {message}");
+            return exit_code(&Outcome::Invalid(message));
+        }
+        (None, None) => {
+            let message =
+                "report requires a recording file (positional argument or --from)".to_owned();
+            eprintln!("dockpulse: report: {message}");
+            return exit_code(&Outcome::Invalid(message));
+        }
+    };
+    let reader = match Reader::open(&path) {
+        Ok(reader) => reader,
+        Err(error) => {
+            eprintln!("dockpulse: report: {error}");
+            return exit_code(&Outcome::Invalid(error.to_string()));
+        }
+    };
+    let summary = match dockpulse::report::summarize(reader, settings) {
+        Ok(summary) => summary,
+        Err(error) => {
+            eprintln!("dockpulse: report: {error}");
+            return exit_code(&Outcome::Invalid(error.to_string()));
+        }
+    };
+    let document = match args.format.unwrap_or_default() {
+        ReportFormat::Json => dockpulse::report::json::render_json(&summary),
+        ReportFormat::Csv => dockpulse::report::csv::render_csv(&summary),
+        ReportFormat::Text => dockpulse::report::text::render_text(&summary),
+    };
+    match &args.output {
+        Some(out_path) => match std::fs::write(out_path, &document) {
+            Ok(()) => {
+                eprintln!("dockpulse: wrote report to {}", out_path.display());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("dockpulse: report: cannot write {}: {error}", out_path.display());
+                exit_code(&Outcome::Invalid("output write failed".into()))
+            }
+        },
+        None => match write_stdout_document(&document) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("dockpulse: report: cannot write output: {error}");
+                exit_code(&Outcome::Invalid("output write failed".into()))
+            }
+        },
+    }
+}
+
 /// `demo --record`: writes the scenario dump (0600, parent must exist,
 /// system paths refused) and reports on stderr.
 fn dump_demo(path: &std::path::Path) -> ExitCode {
     if let Err(e) = dockpulse::record::validate_output_path(path) {
         eprintln!("dockpulse: {}", e.message(path));
-        return ExitCode::from(2);
+        return exit_code(&Outcome::Invalid(e.message(path)));
     }
     let dump = dockpulse::demo::scenario_dump();
     let events = dump.lines().count();
@@ -216,12 +338,18 @@ fn dump_demo(path: &std::path::Path) -> ExitCode {
         Ok(f) => f,
         Err(e) => {
             eprintln!("dockpulse: cannot write {}: {e}", path.display());
-            return ExitCode::FAILURE;
+            return exit_code(&Outcome::Invalid(format!(
+                "cannot write {}: {e}",
+                path.display()
+            )));
         }
     };
     if let Err(e) = file.write_all(dump.as_bytes()) {
         eprintln!("dockpulse: cannot write {}: {e}", path.display());
-        return ExitCode::FAILURE;
+        return exit_code(&Outcome::Invalid(format!(
+            "cannot write {}: {e}",
+            path.display()
+        )));
     }
     eprintln!(
         "dockpulse: wrote {events} events ({} bytes) to {}",

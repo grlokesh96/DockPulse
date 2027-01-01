@@ -17,6 +17,19 @@ return an explicit outcome instead of printing directly.
 [INCIDENT-REPLAY §2](../architecture/INCIDENT-REPLAY.md#2-file-format--dockpulserecord1) ·
 [PRODUCT-REQUIREMENTS §7 NFRs](../planning/PRODUCT-REQUIREMENTS.md#7-non-functional-requirements)
 
+## Implementation status
+
+Implemented on the Phase 07 branch (PR requested against `main`, not
+merged). `check` (live window + `--from`), `report` (text/JSON/CSV),
+single `Outcome` exit-code mapping, golden JSON fixture committed.
+Interpretation notes vs the plan sketches (all documented in README):
+`report --format` defaults to `text`; `--window` accepts `30s`/`2m`/`1h`
+or bare seconds; completeness adds a `missing_end` value beside the
+PRD's `complete|truncated`; `summarize` streams the Phase 06 `Reader`
+(plan's `&Recording` adapted to the shipped reader); live-window
+`report` (Goal prose) scoped out per tasks/PRD/acceptance. See
+`PROGRESS.md` Phase 07 section.
+
 ## Global Constraints
 
 - Exit codes: `0` all checks passed · `1` confirmed policy violation · `2` invalid input / missing evidence / engine failure.
