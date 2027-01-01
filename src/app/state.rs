@@ -65,7 +65,7 @@ pub enum Overlay {
     Help { scroll: u16 },
 }
 
-/// Where container data comes from. Monitor mode has no engine until Phase 02.
+/// Where container data comes from. Monitor mode has no engine until Phase 03.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineStatus {
     NotConnected,
@@ -481,6 +481,16 @@ pub struct Finding {
     pub evidence: Arc<str>,
 }
 
+/// Host collector accounting, mutated only by the reducer when collector
+/// events arrive. Drops are counted by the collector and folded into the
+/// next delivered sample; failures arrive as their own events.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DropCounters {
+    pub dropped_samples: u64,
+    pub failed_samples: u64,
+    pub consecutive_failures: u32,
+}
+
 /// Bounded log history shared across containers; the logs panel filters by selection.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogStore {
@@ -535,6 +545,12 @@ pub struct AppState {
     pub findings: Vec<Finding>,
     pub host: HostSample,
     pub history: HostHistory,
+    pub host_counters: DropCounters,
+    /// App-clock tick of the last accepted host sample; drives stale marking.
+    pub host_last_ok: Option<TickMs>,
+    /// One-shot guards so a failure streak raises exactly one notice.
+    pub host_error_notice_shown: bool,
+    pub host_stale_notice_shown: bool,
     pub notices: VecDeque<Notice>,
     pub replay: Option<Player>,
     pub now: TickMs,
@@ -544,7 +560,8 @@ pub struct AppState {
 
 impl AppState {
     /// Builds the state for a mode. Demo mode loads the scripted replay; monitor
-    /// mode has no engine in Phase 01 and shows an empty, honest view.
+    /// mode has no engine until Phase 03 and shows an empty, honest view
+    /// alongside the real host metrics.
     pub fn new(settings: Settings) -> Self {
         let (engine, replay) = match settings.mode {
             Mode::Monitor => (EngineStatus::NotConnected, None),
@@ -563,6 +580,10 @@ impl AppState {
             findings: Vec::new(),
             host: HostSample::default(),
             history: HostHistory::new(),
+            host_counters: DropCounters::default(),
+            host_last_ok: None,
+            host_error_notice_shown: false,
+            host_stale_notice_shown: false,
             notices: VecDeque::with_capacity(NOTICE_CAP),
             replay,
             now: 0,
@@ -732,6 +753,7 @@ mod tests {
             theme: ThemeKind::Dark,
             ascii: false,
             alt_screen: true,
+            refresh_ms: 1_000,
         });
         for i in 0..(NOTICE_CAP * 3) {
             state.notify(format!("n{i}"), Severity::Info);

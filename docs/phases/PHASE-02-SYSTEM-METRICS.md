@@ -1,6 +1,12 @@
 # Phase 02 — Host Resource Monitoring Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+>
+> **Status: implemented** on branch `feat/phase-02-host-metrics` (PR open
+> against `main`, not merged). See `PROGRESS.md` §Phase 02 for the verified
+> evidence, measured refresh cost, and platform gaps. The implementation
+> landed as one commit rather than per-task commits, so the per-task step
+> boxes below are left as the original plan; §15 acceptance is ticked.
 
 **Goal:** replace the fake host strip with real, isolated, rate-limited host
 metrics (CPU, per-core, memory, swap, disk usage/IO, network, uptime, load,
@@ -232,11 +238,11 @@ cargo tree -e features -i sysinfo     # expect: system,disk,network only
 
 ## 15. Acceptance criteria
 
-- [ ] All FR-H-01…FR-H-12 behaviours implemented (FR-H-02 may aggregate beyond 256 cores)
-- [ ] `—` shown for unsupported metrics; no fabricated zeros anywhere
-- [ ] History ring capped at `--history-samples`; graphs show gaps after suspend
-- [ ] Collector never blocks the runtime thread; ≤ 1 refresh in flight
-- [ ] Demo still works offline (FakeHost)
+- [x] All FR-H-01…FR-H-12 behaviours implemented (FR-H-02 may aggregate beyond 256 cores)
+- [x] `—` shown for unsupported metrics; no fabricated zeros anywhere
+- [x] History rings bounded at the existing 120-sample cap (no `--history-samples` flag exists in the CLI); gaps after suspend/long pauses render as blank sparkline cells
+- [x] Collector never blocks the runtime thread; ≤ 1 refresh in flight
+- [x] Demo still works offline (FakeHost)
 
 ## 16. Definition of done
 

@@ -17,6 +17,11 @@ pub fn bytes(value: u64) -> String {
     }
 }
 
+/// Optional byte count; `-` when unavailable (never a fake zero).
+pub fn opt_bytes(value: Option<u64>) -> String {
+    value.map(bytes).unwrap_or_else(|| "-".to_owned())
+}
+
 pub fn percent(value: Option<f32>) -> String {
     match value {
         Some(v) if v.is_finite() => format!("{v:.1}%"),

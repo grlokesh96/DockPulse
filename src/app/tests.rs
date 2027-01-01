@@ -25,6 +25,7 @@ fn settings(mode: Mode) -> Settings {
         theme: ThemeKind::Dark,
         ascii: false,
         alt_screen: true,
+        refresh_ms: 1_000,
     }
 }
 
@@ -272,10 +273,17 @@ async fn loop_exits_on_shutdown_and_draws_the_first_frame() {
     let mut draws = 0;
 
     tx.send(AppEvent::Shutdown).await.expect("send");
-    run_loop(&mut state, &mut rx, &clock, &interrupt, |_| {
-        draws += 1;
-        Ok(())
-    })
+    run_loop(
+        &mut state,
+        &mut rx,
+        mpsc::channel(1).1,
+        &clock,
+        &interrupt,
+        |_| {
+            draws += 1;
+            Ok(())
+        },
+    )
     .await
     .expect("loop ends cleanly");
 
@@ -299,11 +307,18 @@ async fn loop_drains_input_then_draws_once() {
     }
 
     // The first draw requests an interrupt, so the loop stops on its next tick.
-    run_loop(&mut state, &mut rx, &clock, &interrupt, |_| {
-        draws += 1;
-        interrupt.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
-    })
+    run_loop(
+        &mut state,
+        &mut rx,
+        mpsc::channel(1).1,
+        &clock,
+        &interrupt,
+        |_| {
+            draws += 1;
+            interrupt.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        },
+    )
     .await
     .expect("loop ends cleanly");
 
@@ -319,9 +334,16 @@ async fn interrupt_flag_stops_the_loop_on_the_next_tick() {
     let interrupt = AtomicBool::new(true);
     let mut state = AppState::new(settings(Mode::Monitor));
 
-    run_loop(&mut state, &mut rx, &clock, &interrupt, |_| Ok(()))
-        .await
-        .expect("loop ends cleanly");
+    run_loop(
+        &mut state,
+        &mut rx,
+        mpsc::channel(1).1,
+        &clock,
+        &interrupt,
+        |_| Ok(()),
+    )
+    .await
+    .expect("loop ends cleanly");
     assert!(state.quit);
 }
 
@@ -333,8 +355,15 @@ async fn closed_input_channel_ends_the_session() {
     let interrupt = AtomicBool::new(false);
     let mut state = AppState::new(settings(Mode::Monitor));
 
-    run_loop(&mut state, &mut rx, &clock, &interrupt, |_| Ok(()))
-        .await
-        .expect("loop ends cleanly");
+    run_loop(
+        &mut state,
+        &mut rx,
+        mpsc::channel(1).1,
+        &clock,
+        &interrupt,
+        |_| Ok(()),
+    )
+    .await
+    .expect("loop ends cleanly");
     assert!(state.quit);
 }

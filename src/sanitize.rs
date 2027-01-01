@@ -2,7 +2,10 @@
 //! application (container names, log lines, engine text) pass through here before
 //! they reach the state or the renderer.
 
-use crate::app::state::{ContainerRow, Finding, LogLine};
+use crate::{
+    app::state::{ContainerRow, Finding, LogLine},
+    metrics::HostSample,
+};
 
 /// Maximum characters kept from one externally sourced string.
 pub const MAX_CHARS: usize = 256;
@@ -29,6 +32,22 @@ pub fn sanitize_row(row: &ContainerRow) -> ContainerRow {
 pub fn sanitize_line(line: &LogLine) -> LogLine {
     let mut clean = line.clone();
     clean.text = sanitize_text(&line.text).into();
+    clean
+}
+
+/// Mount points, interface names, and OS strings come from the platform
+/// (firmware, DHCP, mount tables) — untrusted like any external string.
+pub fn sanitize_host(sample: &HostSample) -> HostSample {
+    let mut clean = sample.clone();
+    for mount in &mut clean.mounts {
+        mount.name = sanitize_text(&mount.name).into();
+        mount.mount_point = sanitize_text(&mount.mount_point).into();
+    }
+    for net in &mut clean.networks {
+        net.name = sanitize_text(&net.name).into();
+    }
+    clean.os = clean.os.as_ref().map(|os| sanitize_text(os).into());
+    clean.kernel = clean.kernel.as_ref().map(|k| sanitize_text(k).into());
     clean
 }
 

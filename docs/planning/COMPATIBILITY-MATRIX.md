@@ -7,7 +7,8 @@ Status vocabulary, used strictly:
 - **unverified** — expected to work but nobody has run it.
 - **unsupported** — will not work; documented with the reason.
 
-Today: **Linux x86_64 is the only verified platform** (Phase 00)
+Today: **Linux x86_64 is the only verified platform** (Phases 00–02; Phase 02
+PTY verification ran in an Alpine/musl container on x86_64)
 `[verified: PROGRESS.md]`. Windows and macOS are planned. No Windows/macOS
 performance or terminal claim exists yet.
 
@@ -65,15 +66,15 @@ performance or terminal claim exists yet.
 
 | Metric | Linux | Windows 11 | macOS | Notes |
 |--------|-------|-----------|-------|-------|
-| Total CPU % | planned | planned | planned | `sysinfo` |
-| Per-core CPU | planned | planned | planned | display cap 256 cores |
-| Memory used/total | planned | planned | planned | Windows "available" semantics need care |
-| Swap | planned | planned (page file) | planned | page file ≠ swap semantics; label it |
-| Disk usage per mount | planned | planned | planned | macOS APFS volumes |
-| Disk I/O rates | planned | unverified | unverified | `sysinfo` support varies by OS |
-| Network rates | planned | planned | planned | aggregate + per interface |
-| Load average | planned | **unsupported** (`—`) | planned | not a Windows concept |
-| Uptime / boot time | planned | planned | planned | |
+| Total CPU % | verified | planned | planned | `sysinfo`; first sample `—` until second refresh |
+| Per-core CPU | verified | planned | planned | display cap 256 cores (aggregate entry beyond) |
+| Memory used/total | verified | planned | planned | Windows "available" semantics need care |
+| Swap | verified | planned (page file) | planned | page file ≠ swap semantics; label it |
+| Disk usage per mount | verified* | planned | planned | *mount selection/caps via mocked sources; in the Alpine container used for PTY verification the root is `overlay` (filtered) and other mounts are bind-mounted files, so the panel honestly showed `—` |
+| Disk I/O rates | verified* | unverified | unverified | `sysinfo` support varies by OS; *totals read on Linux container (0), rates pinned by mocked-source tests |
+| Network rates | verified | planned | planned | aggregate + per interface; cumulative + packet counters carried |
+| Load average | verified | **unsupported** (`—`) | planned | not a Windows concept |
+| Uptime / boot time | verified (uptime) | planned | planned | boot time not displayed |
 | CPU temperature | **unsupported** | unsupported | unsupported | needs platform-specific privileges; out of scope |
 | GPU utilisation | unsupported | unsupported | unsupported | sysinfo `gpu` feature deliberately disabled (size) |
 
