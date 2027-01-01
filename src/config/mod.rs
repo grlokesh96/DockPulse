@@ -72,12 +72,31 @@ impl ThemeChoice {
     }
 }
 
-/// Diagnostics configuration (consumed by Phase 05; parsed and validated now).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Diagnostics configuration (Phase 05). Rule enablement: when
+/// `enabled_rules` is empty every rule is enabled except D010, which is
+/// opt-in (it must be listed explicitly); a non-empty list enables exactly
+/// the listed rules. Threshold defaults mirror PRD §5.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DiagConfig {
     pub enabled: bool,
-    /// Empty means all rules enabled.
+    /// Empty means all rules enabled (except opt-in D010).
     pub enabled_rules: Vec<String>,
+    /// Reducer evaluation cadence in ticks is fixed at 5; this is the
+    /// wall-clock floor used to pace evaluations in live mode.
+    pub eval_interval_ms: u64,
+    /// D001/D002 breach threshold, percent of one core / host CPU.
+    pub cpu_saturation_pct: f32,
+    /// D001/D002 recovery threshold ("10 consecutive < 70 %").
+    pub cpu_recovery_pct: f32,
+    /// D004 least-squares growth over the window, percent.
+    pub leak_growth_pct: f32,
+    /// D010 ceilings: both must stay below these to count as underutilised.
+    pub underutilized_cpu_pct: f32,
+    pub underutilized_mem_pct: f32,
+    /// Hard cap on diagnostic trackers (LRU eviction beyond this).
+    pub trackers_max: usize,
+    /// Bounded incident-timeline retention.
+    pub timeline_max: usize,
 }
 
 impl Default for DiagConfig {
@@ -85,7 +104,33 @@ impl Default for DiagConfig {
         Self {
             enabled: true,
             enabled_rules: Vec::new(),
+            eval_interval_ms: 5_000,
+            cpu_saturation_pct: 90.0,
+            cpu_recovery_pct: 70.0,
+            leak_growth_pct: 25.0,
+            underutilized_cpu_pct: 5.0,
+            underutilized_mem_pct: 10.0,
+            trackers_max: 512,
+            timeline_max: 500,
         }
+    }
+}
+
+impl DiagConfig {
+    /// Whether the named rule (`"D001"`..`"D010"`) is enabled. Matching is
+    /// case-insensitive and ignores surrounding whitespace.
+    pub fn rule_enabled(&self, rule: &str) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let wanted = rule.trim().to_ascii_uppercase();
+        if self.enabled_rules.is_empty() {
+            // D010 is opt-in only.
+            return wanted != "D010";
+        }
+        self.enabled_rules
+            .iter()
+            .any(|r| r.trim().eq_ignore_ascii_case(&wanted))
     }
 }
 

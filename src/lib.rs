@@ -8,6 +8,7 @@ pub mod clock;
 pub mod config;
 pub mod collect;
 pub mod demo;
+pub mod diag;
 pub mod engine;
 pub mod logs;
 pub mod error;

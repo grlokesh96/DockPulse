@@ -4,7 +4,7 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    text::{Line, Span},
+    text::Line,
     widgets::{Paragraph, Wrap},
 };
 
@@ -109,33 +109,4 @@ fn detail_lines<'a>(row: &'a ContainerRow, theme: &Theme, now: u64) -> Vec<Line<
         )));
     }
     lines
-}
-
-pub fn render_diagnostics(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme) {
-    if !super::non_empty(area) {
-        return;
-    }
-    let focused = state.ui.focus == Panel::Diagnostics;
-    let block = theme.panel(format!(" DIAGNOSTICS ({}) ", state.findings.len()), focused);
-    let inner_height = usize::from(area.height.saturating_sub(2));
-    let lines: Vec<Line<'_>> = if state.findings.is_empty() {
-        vec![Line::from("no open findings").style(theme.dim)]
-    } else {
-        state
-            .findings
-            .iter()
-            .take(inner_height.max(1))
-            .map(|finding| {
-                let (glyph, word, style) = theme.severity(finding.severity);
-                Line::from(vec![
-                    Span::styled(format!("{glyph} {word:<4} "), style),
-                    Span::raw(format!(
-                        "{} {}: {}",
-                        finding.id, finding.subject, finding.evidence
-                    )),
-                ])
-            })
-            .collect()
-    };
-    frame.render_widget(Paragraph::new(lines).block(block), area);
 }

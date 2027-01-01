@@ -1,6 +1,8 @@
 //! `DOCKPULSE_*` environment layer. Documented variables only:
 //! `DOCKPULSE_HOST`, `DOCKPULSE_REFRESH` (milliseconds), `DOCKPULSE_THEME`,
-//! `DOCKPULSE_LOG` (recording log opt-in). (`NO_COLOR`/`TERM`/`COLORFGBG`
+//! `DOCKPULSE_LOG` (recording log opt-in), `DOCKPULSE_DIAG_ENABLED`,
+//! `DOCKPULSE_DIAG_RULES` (comma-separated rule ids, e.g. `D001,D004`).
+//! (`NO_COLOR`/`TERM`/`COLORFGBG`
 //! influence theme auto-detection in `config::merge`, and `DOCKER_HOST` is
 //! consumed by endpoint resolution, not by this layer.)
 //!
@@ -45,6 +47,19 @@ pub fn env_layer(env: &dyn Fn(&str) -> Option<String>) -> Result<Layer, ConfigEr
     }
     if let Some(raw) = non_empty(env, "DOCKPULSE_LOG") {
         layer.record_include_logs = Some(parse_bool(&raw, "DOCKPULSE_LOG")?);
+    }
+    if let Some(raw) = non_empty(env, "DOCKPULSE_DIAG_ENABLED") {
+        layer.diag_enabled = Some(parse_bool(&raw, "DOCKPULSE_DIAG_ENABLED")?);
+    }
+    if let Some(raw) = non_empty(env, "DOCKPULSE_DIAG_RULES") {
+        let rules: Vec<String> = raw
+            .split(',')
+            .map(|r| r.trim().to_owned())
+            .filter(|r| !r.is_empty())
+            .collect();
+        if !rules.is_empty() {
+            layer.diag_enabled_rules = Some(rules);
+        }
     }
     Ok(layer)
 }

@@ -229,3 +229,58 @@ fn env_and_user_values_reach_settings() {
         "env host applied"
     );
 }
+
+#[test]
+fn diag_thresholds_from_toml_and_env() {
+    let fx = Fixture::new("diag");
+    write(
+        &fx.project_config(),
+        "[diag]\ncpu_saturation_pct = 80.0\nleak_growth_pct = 40.0\ntrackers_max = 9999\nenabled_rules = [\"d001\", \"D004\"]\n",
+    );
+    let cli = Cli::try_parse_from(["dockpulse"]).expect("parse");
+    let (settings, warnings) = cli
+        .resolved(&fx.env(&[]), &fx.cwd, Some(&fx.home))
+        .expect("resolve");
+    assert_eq!(settings.diag.cpu_saturation_pct, 80.0);
+    assert_eq!(settings.diag.leak_growth_pct, 40.0);
+    assert_eq!(settings.diag.cpu_recovery_pct, 70.0, "default recovery kept");
+    assert_eq!(settings.diag.trackers_max, 512, "clamped to the hard cap");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.field == "diag.trackers_max"),
+        "clamp warns: {warnings:?}"
+    );
+    assert!(settings.diag.rule_enabled("D001"));
+    assert!(settings.diag.rule_enabled("D004"));
+    assert!(!settings.diag.rule_enabled("D003"));
+
+    // Env rules beat the file layer (comma-separated, case-insensitive).
+    let (settings2, _) = cli
+        .resolved(
+            &fx.env(&[("DOCKPULSE_DIAG_RULES", "d010,d002".into())]),
+            &fx.cwd,
+            Some(&fx.home),
+        )
+        .expect("resolve");
+    assert!(settings2.diag.rule_enabled("D010"));
+    assert!(settings2.diag.rule_enabled("D002"));
+    assert!(!settings2.diag.rule_enabled("D001"));
+    // File thresholds still apply under the env layer.
+    assert_eq!(settings2.diag.cpu_saturation_pct, 80.0);
+}
+
+#[test]
+fn diag_can_be_disabled_via_env() {
+    let fx = Fixture::new("diag-off");
+    let cli = Cli::try_parse_from(["dockpulse"]).expect("parse");
+    let (settings, _) = cli
+        .resolved(
+            &fx.env(&[("DOCKPULSE_DIAG_ENABLED", "false".into())]),
+            &fx.cwd,
+            Some(&fx.home),
+        )
+        .expect("resolve");
+    assert!(!settings.diag.enabled);
+    assert!(!settings.diag.rule_enabled("D001"));
+}

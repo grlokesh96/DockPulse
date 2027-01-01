@@ -3,7 +3,7 @@ Your containers. Your terminal. Complete visibility.
 
 ## Quick start
 
-DockPulse is a Rust 2024 terminal monitor. As of Phase 04, `monitor` shows
+DockPulse is a Rust 2024 terminal monitor. As of Phase 05, `monitor` shows
 real host metrics (CPU, memory, swap, disks, network) sampled in the
 background via `sysinfo`, plus live Docker containers (state, health, CPU,
 memory, network and block-I/O rates, lifecycle events) collected read-only
@@ -22,6 +22,16 @@ project (`[`/`]` jump between groups, `z` collapses), and `f` opens a filter
 menu (hide-stopped + lifecycle state; Esc always clears the filter before
 quitting). `--mouse` optionally enables click-to-select and wheel scrolling.
 See [Configuration](#configuration) for the config file system.
+
+Pressing `d` opens the diagnostics panel: evidence-based findings from ten
+fixed rules (D001–D010 — CPU saturation, memory pressure, suspected leaks,
+OOM kills, restart storms, unhealthy containers, unexpected exits, disk
+pressure, and opt-in underutilisation). Each finding shows its rule id,
+severity glyph (also in no-color mode), subject, observed-vs-suspected
+label, and bounded evidence; `E` expands the investigation hint. `i` opens
+the incident timeline, where resolved findings remain. Diagnostics are
+strictly observational — nothing is restarted, executed, or claimed as a
+proven cause (exit 137 alone is never reported as a confirmed OOM kill).
 
 Prerequisites: stable Rust 1.85 or newer (the first stable release with Rust 2024
 support), plus Cargo and rustfmt/clippy for the checks below.
@@ -69,10 +79,23 @@ log_tail = 200             # lines fetched per stream, clamped to 0..=10000
 max_lines = 500
 max_bytes = 524288
 max_line_bytes = 4096
+
+[diag]                     # diagnostics (defaults shown)
+enabled = true
+# enabled_rules = ["D001", "D004"]   # empty = all enabled except opt-in D010
+eval_interval_ms = 5000    # clamped to 1000..=60000
+cpu_saturation_pct = 90.0  # D001/D002 breach threshold, clamped to 0..=100
+cpu_recovery_pct = 70.0    # D001/D002 recovery threshold
+leak_growth_pct = 25.0     # D004 growth over the 300 s window, clamped to 0..=1000
+underutilized_cpu_pct = 5.0   # D010 ceilings (D010 is opt-in)
+underutilized_mem_pct = 10.0
+trackers_max = 512         # hard cap on diagnostic trackers
+timeline_max = 500         # incident-timeline retention
 ```
 
 Environment variables: `DOCKPULSE_HOST`, `DOCKPULSE_REFRESH` (ms),
-`DOCKPULSE_THEME`, `DOCKPULSE_LOG` (recording opt-in for a later phase).
+`DOCKPULSE_THEME`, `DOCKPULSE_LOG` (recording opt-in for a later phase),
+`DOCKPULSE_DIAG_ENABLED`, `DOCKPULSE_DIAG_RULES` (comma-separated rule ids).
 `NO_COLOR` and `TERM=dumb` force the no-color theme. Flags include
 `--config <path>` (required to exist), `--log-tail`, and `--mouse`.
 
@@ -111,16 +134,17 @@ lifecycle decisions.
 
 ## Current scope
 
-Phases 00–04: terminal lifecycle, the interactive dashboard with the offline
+Phases 00–05: terminal lifecycle, the interactive dashboard with the offline
 demo, real host resource monitoring, read-only Docker engine monitoring,
-secure bounded container logs, and the TOML+env configuration system.
-Unsupported metrics render as `-`, never as fabricated zeros. Diagnostics
-and recording belong to later phases. No workload mutations are performed.
+secure bounded container logs, the TOML+env configuration system, and
+evidence-based diagnostics (D001–D010). Unsupported metrics render as `-`,
+never as fabricated zeros. Recording belongs to a later phase. No workload
+mutations are performed.
 
 ## Documentation
 
 The architecture and phase-by-phase implementation plan are complete; phases
-00–04 are implemented (see `PROGRESS.md` for what is verified per platform).
+00–05 are implemented (see `PROGRESS.md` for what is verified per platform).
 
 | Start here | Contents |
 |------------|----------|

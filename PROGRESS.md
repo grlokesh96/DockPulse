@@ -480,6 +480,128 @@ to resync.
 
 ---
 
+## Phase 05 — Evidence-based diagnostics
+
+Status: **implemented** on Linux x86_64. The engine is daemon-free and
+fully exercised by unit/integration tests; the live-daemon path stays
+unverified in this sandbox (no Docker socket), as in Phases 03–04.
+
+Files created:
+
+- `src/diag/mod.rs` (pure D001–D010 engine, trackers, timeline)
+- `src/ui/diagnostics.rs`, `src/ui/incidents.rs`
+- `tests/diag_rules.rs` (39 tests), `tests/diag_ui.rs` (11 tests),
+  `tests/diag_scenario.rs`, `tests/fixtures/diag/demo_timeline.json`
+
+Files modified: `src/config/{mod,file,env,merge}.rs` (`[diag]` thresholds,
+`DOCKPULSE_DIAG_*`), `src/cli.rs` (`Settings` derives `PartialEq`),
+`src/app/state.rs` (engine state, buffered samples/events, `Panel::Incidents`),
+`src/app/update.rs` (5-tick cadence + buffering + snapshot/host feeds),
+`src/app/update/engine.rs` (stats/event buffering, immediate lifecycle
+evaluation), `src/ui/{mod,keys,table}.rs` (panels, `i`/`E` keys, row
+glyphs), `src/ui/details.rs` (old findings strip removed; engine-driven),
+`src/demo/mod.rs` (restart script 0→1 at 60 s; scripted findings removed —
+the engine derives them), `src/lib.rs`, `README.md`. No new dependencies
+(176 packages, unchanged).
+
+Implemented:
+
+- Pure deterministic engine (`DiagEngine::evaluate(inputs, cfg, now)`):
+  no I/O, clock, or RNG; identical input sequences produce identical
+  delta sequences; re-evaluating identical inputs is a no-op (timestamp
+  dedupe). Called by the reducer every 5th tick and immediately on
+  lifecycle events. Diagnostics never mutate containers/host and never
+  execute the PRD §5.1 hints (shown in the expanded panel only).
+- Rules (all thresholds PRD §5; breach thresholds where the PRD gives only
+  recovery values are config with documented defaults): D001 container CPU
+  ≥90% (cfg) 20 samples/30 s, recovery 10 <70%; D002 host CPU same; D003
+  memory pressure ≥85% warn / ≥95% crit (skips unlimited), recovery 10
+  <80%; D004 suspected leak — least-squares growth ≥25% (cfg) over 300 s
+  with monotone/max-step tests (a step increase is not a leak), info→warn
+  at ≥85% of limit, recovery growth-stops + ≥20% drop from peak; D005 OOM
+  — crit **only** on engine evidence (`oom_killed=true` die event or the
+  `oom` action), exit 137 alone is info "possible signal termination";
+  D006 ≥3 restarts in trailing 600 s (restart-count deltas; first sighting
+  is a baseline), recovery when the trailing window drops below 3; D007 3
+  consecutive unhealthy / 3 healthy to recover (unknown health neither
+  breaches nor resets); D008 non-zero exit ≠ OOM (137-no-flag routes to
+  D005-info), recovery 60 s running; D009 per-mount ≥85/95%, recovery 10
+  <80% (unknown total ⇒ unknown pct, never zero); D010 underutilised
+  (cpu <5% and mem <10%, cfg) 3600 s/60 samples, **opt-in only** (disabled
+  by default even with `enabled_rules` empty). Every rule is individually
+  disableable via `[diag] enabled_rules` / `DOCKPULSE_DIAG_RULES`.
+- Trackers: per (rule, subject) windows with breach/clear streaks,
+  hysteresis, and post-resolution cooldowns (60–3600 s per PRD). Hard cap
+  512 trackers (`diag.trackers_max`, clamped 1..=512) with LRU eviction of
+  inactive trackers; evicting an open finding resolves it loudly.
+  Missing/`None`/stale metrics are never fed as zero and never fire.
+- Findings: rule, subject (full `ContainerId` — never a name; a same-named
+  recreation is a new isolated subject, disappearance resolves), severity
+  `Info|Warn|Crit`, observedness `Observed|Suspected` (D004/D010 and the
+  137-info case are suspected; causes are never stated as fact), title,
+  bounded evidence (≤8 pairs, values ≤64 chars), first/last seen,
+  occurrences. Bounded incident timeline (`diag.timeline_max`, default
+  500) keeps resolved findings.
+- UI: `d` diagnostics panel (worst-first open findings, single-line
+  evidence), `E` expanded evidence/hints, `i` incident timeline
+  (bottom-anchored, time-ordered), bottom strip summary, worst-open
+  severity glyph prefixed to container rows; glyphs kept in no-color
+  mode (only styling changes).
+- Demo now goes through the reducer + engine like live mode: the 12-minute
+  script yields D004 (suspected, ~4:14 — inside the fixture's 240–420 s
+  window; narrative says ~6:00), D003 warn (~7:20 window), D005 crit at
+  the 8:30 die event, D006 warn at the third restart (~9:00), all resolved
+  by 12:00 — asserted by `tests/diag_scenario.rs` against
+  `tests/fixtures/diag/demo_timeline.json`.
+
+Interpretation notes (documented ambiguities, flagged for review):
+D001/D002 breach % (90) and D004 growth % (25) and D010 ceilings (5/10)
+are not numerically fixed by the PRD; they are config keys with these
+defaults. D006 recovery reads PRD "none in 600 s" together with §5.1's
+"findings close" — the trailing window dropping below 3 restarts.
+INCIDENT-REPLAY §5.2's "possible signal termination at warn" conflicts
+with the PRD table + Phase 05 global constraint (info); info is
+implemented.
+
+Verification:
+
+- `cargo test --locked --offline`: **349 passed, 1 ignored**
+  (`live_engine`), 0 failed. New suites: `diag_rules` (39: every pinned
+  rule test — `exit_137_without_oom_flag_is_info_not_crit`,
+  `d001_fires_after_20_sustained_samples`, `step_increase_is_not_a_leak`,
+  `cooldown_suppresses_reopen`, `tracker_table_is_capped`,
+  `unavailable_metric_never_triggers_a_rule`, `evaluation_is_pure_and_repeatable`,
+  …), `diag_ui` (11: `evaluation_runs_on_every_fifth_tick`,
+  `panel_shows_rule_id_severity_and_evidence_snippet`,
+  `row_shows_worst_open_severity_glyph`, `no_colour_mode_keeps_glyphs`,
+  `help_overlay_lists_diagnostic_keys`, …), `diag_scenario`
+  (`demo_scenario_yields_expected_findings`), plus 2 config tests.
+- `RUSTFLAGS="-D warnings" cargo check --locked --offline --all-targets`
+  clean. `[verified]`
+- **Not run (environment blockers, not claimed):** `cargo fmt --check`,
+  `cargo clippy`, `cargo audit`, `cargo deny` (binaries absent from the
+  sandbox toolchain, as in Phases 03–04). Re-run with a full toolchain.
+- Release binary: **4,685,968 bytes** `[measured]` (Phase 04: 4,622,808;
+  +63 KiB, no new crates).
+- PTY smokes `[verified]` (release binary, xterm-256color): `demo`
+  renders, accelerates, and the strip shows D004 by the incident; `d`
+  opens the diagnostics panel, `E` expands evidence, `i` opens the
+  incident timeline; `monitor` without a socket renders the diagnostics
+  strip and exits 0; clean quits throughout.
+- Deterministic frame tests cover the 160×50 panels (panel/timeline/
+  row glyph/no-color/help) in `tests/diag_ui.rs`.
+
+Known limitations: rule windows assume stats cadence ≲ window/min-samples
+(e.g. D001 needs ~1.5 s sampling to accumulate 20 samples inside 30 s);
+at coarse `--refresh-ms` values sustained saturation may never reach the
+sample floor inside the window. Tracker eviction over the cap can drop
+streak state for quiet containers (documented LRU). Engine evaluation
+cost at 100 containers × 10 rules is within the module-design target by
+construction (bounded series, O(1) streaks) but unmeasured until the
+Phase 09 bench.
+
+---
+
 ## Phase status board
 
 | Phase | Status | Evidence / blocker |
@@ -489,7 +611,7 @@ to resync.
 | 02 Host metrics | **implemented** | 144 tests, five gates, pty smoke on Linux x86_64 (Alpine/musl container); PR open, not merged |
 | 03 Docker | **implemented** | 212 tests, PTY smokes, 3.91 MiB binary; live-daemon run unverified (no socket in sandbox); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 04 Logs + config | **implemented** | 297 tests, PTY smokes, 4.41 MiB binary; live-daemon log path unverified (no socket in sandbox); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
-| 05 Diagnostics | planned | depends on 02/03/04 |
+| 05 Diagnostics | **implemented** | 349 tests, PTY smokes, 4.47 MiB binary; thresholds partly config-defaulted where the PRD is silent (see Phase 05 section); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 06 Record/replay | planned | depends on 05; schema `/1` freezes at its DoD |
 | 07 Automation | planned | depends on 06 |
 | 08 Podman + actions | planned | depends on 03/07 |
@@ -506,26 +628,27 @@ to resync.
 | Terminal restore: normal, error, Ctrl+C, SIGINT, panic | verified (Linux x86_64) |
 | Reverse cleanup after partial failure | verified (fake terminal) |
 | Release profile `panic=unwind`, `strip=true` | verified |
-| Binary size < 10 MiB | measured 1.15 MiB |
+| Binary size < 10 MiB | measured 4.47 MiB (Phase 05) |
 | Interactive dashboard, keymap, themes, ASCII, layout classes | verified (tests + pty smoke) |
 | Offline deterministic demo (replay) | verified (tests) |
 | Host metrics (CPU/mem/swap/disk/network) | verified (Linux x86_64 container; mocked-source tests for gaps/caps/resets) |
 | Containers (discovery, stats, health, lifecycle) | verified (Linux x86_64; live daemon unverified — mock/fixture pipeline + PTY failure paths) |
 | Logs (bounded streaming, sanitizer, search) | verified (Linux x86_64; live daemon unverified — MockEngine pipeline + PTY failure paths) |
 | Configuration (TOML/env precedence) | verified (tests + non-TTY exit-2 smokes) |
-| Diagnostics | planned |
+| Diagnostics (D001–D010, panel/timeline/row glyphs) | verified (Linux x86_64; engine/reducer/UI tests + golden demo scenario + PTY smokes; live-daemon findings unverified — no socket in sandbox) |
 | Windows 11 / macOS behaviour | unverified |
 | RSS, idle CPU, startup, input latency | unmeasured |
 
 ## Next actions (require explicit instruction)
 
-1. Review and merge the open phase PRs (03 and 04 ride one branch/PR;
+1. Review and merge the open phase PRs (03/04/05 ride the session branch;
    phases 01–02 were merged upstream) — not merged by the agent.
 2. On a machine with Docker and a full toolchain: run
    `cargo test --test live_engine -- --ignored` plus a manual
    chatty-container log check, `cargo fmt --check`,
    `cargo clippy --locked --all-targets -- -D warnings`,
    `cargo audit --deny warnings`, `cargo deny check`.
-3. Phase 05: diagnostics rules consuming lifecycle events, metric windows,
-   the log store for evidence, and `DiagConfig` thresholds from config.
+3. Phase 06: incident recording/replay on the frozen `/1` schema —
+   `tests/fixtures/diag/demo_timeline.json` is the shared findings
+   contract; the recorder consumes engine deltas and timeline entries.
 4. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.

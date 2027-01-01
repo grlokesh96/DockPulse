@@ -1,6 +1,6 @@
 # Phase 05 — Intelligent Diagnostics Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox (`- [x]`) syntax.
 
 **Goal:** a rule-based diagnostics engine that explains suspicious behaviour with
 evidence, distinguishes observed facts from suspected causes, and never escalates
@@ -109,94 +109,94 @@ pub struct Finding { pub rule: RuleId, pub subject: Subject, pub severity: Sever
   pub first_seen: TickMs, pub last_seen: TickMs, pub occurrences: u32 }
 pub enum Subject { Host, Container(ContainerId) }
 ```
-- [ ] Step 1: Tests `evidence_is_capped_at_8_pairs`, `evidence_values_are_truncated_to_64`, `severity_orders_info_lt_warn_lt_crit`, `finding_requires_title_and_rule`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement constructors that enforce caps.
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 1: Tests `evidence_is_capped_at_8_pairs`, `evidence_values_are_truncated_to_64`, `severity_orders_info_lt_warn_lt_crit`, `finding_requires_title_and_rule`.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement constructors that enforce caps.
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 2: Tracker with window, cooldown, hysteresis
 
 **Files:** Create `src/diag/tracker.rs`.
 **Interfaces:** `pub struct RuleTracker { samples: u32, breaches: u32, clears: u32, opened_at: Option<TickMs>, cooldown_until: Option<TickMs>, last_seen: TickMs }`; `pub fn observe(&mut self, now: TickMs, breached: bool, min_samples: u32, clear_samples: u32, cooldown: Duration) -> Option<TrackerEvent>`; `pub enum TrackerEvent { Open, Escalate, Resolve, None }`.
 
-- [ ] Step 1: Tests `opens_only_after_min_samples`, `flapping_metric_produces_single_finding`,
+- [x] Step 1: Tests `opens_only_after_min_samples`, `flapping_metric_produces_single_finding`,
       `cooldown_suppresses_reopen`, `resolves_after_clear_samples`, `escalates_severity_once`,
       `tracker_table_is_capped` (LRU eviction of inactive subjects).
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement; cap the tracker map inside `DiagState`, not the tracker.
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement; cap the tracker map inside `DiagState`, not the tracker.
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 3: Rules D001–D003 (CPU, host CPU, memory pressure)
 
 **Files:** Create `src/diag/rules/{cpu,memory}.rs`; Test `tests/diag_rules.rs`.
-- [ ] Step 1: Tests `d001_fires_after_20_sustained_samples`, `d001_ignores_short_spike`,
+- [x] Step 1: Tests `d001_fires_after_20_sustained_samples`, `d001_ignores_short_spike`,
       `d002_fires_on_host_saturation`, `d003_skips_unlimited_memory`,
       `d003_escalates_to_crit_at_95`, `unavailable_metric_never_triggers_a_rule`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement exactly the thresholds in PRD §5.
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement exactly the thresholds in PRD §5.
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 4: Rules D004–D006 (leak, OOM, restarts)
 
 **Files:** Create `src/diag/rules/{leak,oom,restarts}.rs`.
-- [ ] Step 1: Tests `step_increase_is_not_a_leak`, `monotone_growth_over_window_is_a_suspected_leak`,
+- [x] Step 1: Tests `step_increase_is_not_a_leak`, `monotone_growth_over_window_is_a_suspected_leak`,
       `leak_requires_mem_limit_to_be_meaningful` (skips unlimited),
       `exit_137_without_oom_flag_is_info_not_crit`,
       `oom_flag_produces_crit_observed`, `three_restarts_in_10min_fires_d006`, `restart_after_cooldown_reopens`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement; leak uses least-squares slope over ≤ 30 samples with a
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement; leak uses least-squares slope over ≤ 30 samples with a
       `growth_pct` evidence value; OOM reads only `oom_killed`.
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 5: Rules D007–D010 (health, exit, disk, underutilised)
 
 **Files:** Create `src/diag/rules/{health,exit,disk,underutilized}.rs`.
-- [ ] Step 1: Tests `unhealthy_for_3_observations_fires_d007`, `health_recovers_after_3_healthy`,
+- [x] Step 1: Tests `unhealthy_for_3_observations_fires_d007`, `health_recovers_after_3_healthy`,
       `non_zero_exit_without_oom_is_d008`, `disk_over_95_is_crit_d009`, `underutilized_is_info_and_opt_in`,
       `d010_disabled_by_default`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement.
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement.
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 6: Engine integration + reducer cadence
 
 **Files:** Create `src/diag/mod.rs`; Modify `src/app/update.rs`, `src/app/event.rs`.
 **Interfaces:** `pub fn evaluate(inputs: &DiagInputs<'_>, cfg: &DiagConfig, now: TickMs) -> Vec<FindingDelta>`; `pub enum FindingDelta { Opened(Finding), Updated(Finding), Resolved(RuleId, Subject) }`.
 
-- [ ] Step 1: Tests `evaluation_is_pure_and_repeatable` (same inputs twice ⇒ equal output),
+- [x] Step 1: Tests `evaluation_is_pure_and_repeatable` (same inputs twice ⇒ equal output),
       `evaluation_runs_on_every_fifth_tick`, `resolved_findings_are_removed_from_the_panel`,
       `resolved_findings_stay_in_the_timeline`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement; wire the cadence (every 5 ticks, plus immediately on lifecycle events).
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement; wire the cadence (every 5 ticks, plus immediately on lifecycle events).
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 7: UI — diagnostics panel, timeline, row glyphs
 
 **Files:** Create `src/ui/diagnostics.rs`, `src/ui/incidents.rs`; Modify `src/ui/table.rs`, `src/ui/mod.rs`, `src/ui/keys.rs` (`d`, `i`, `E`).
-- [ ] Step 1: Tests `panel_shows_rule_id_severity_and_evidence_snippet`,
+- [x] Step 1: Tests `panel_shows_rule_id_severity_and_evidence_snippet`,
       `timeline_is_ordered_by_time`, `row_shows_worst_open_severity_glyph`,
       `no_colour_mode_keeps_glyphs`, `help_overlay_lists_diagnostic_keys`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement; evidence rendering is a single line with `observed`/`suspected` label.
-- [ ] Step 4: Run — expect pass; snapshots for panel + timeline at 160×50.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement; evidence rendering is a single line with `observed`/`suspected` label.
+- [x] Step 4: Run — expect pass; snapshots for panel + timeline at 160×50.
+- [x] Step 5: Commit.
 
 ### Task 8: Golden scenario test (shared with Phase 06)
 
 **Files:** Create `tests/diag_scenario.rs`, `tests/fixtures/diag/demo_timeline.json`.
-- [ ] Step 1: Test `demo_scenario_yields_expected_findings` — asserts exactly
+- [x] Step 1: Test `demo_scenario_yields_expected_findings` — asserts exactly
       D004 (suspected, ~6:00), D003 (warn, ~7:20), D005 (crit, 8:30), D006 (warn, ~9:05),
       all resolved by 12:00, with the documented subjects.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement the scripted timeline consumed by `demo` (same data Phase 06 records).
-- [ ] Step 4: Run — expect pass. **This test is the contract for replay fidelity.**
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement the scripted timeline consumed by `demo` (same data Phase 06 records).
+- [x] Step 4: Run — expect pass. **This test is the contract for replay fidelity.**
+- [x] Step 5: Commit.
 
 ## 9. Architecture decisions
 
@@ -229,6 +229,25 @@ no network, no file access. No auto-remediation by design (ADR-0012).
 
 ## 14. Validation commands
 
+> **Execution note (Phase 05, this branch):** all tasks and acceptance
+> criteria implemented. Deviations/interpretations, flagged for review:
+> the engine lives in a single `src/diag/mod.rs` with
+> `DiagEngine::evaluate(&mut self, ...)` (the spec's free-function form
+> has no place to keep tracker state); rules files are sections of that
+> module rather than `src/diag/rules/*.rs`. Thresholds the PRD leaves
+> numeric-free are config keys with documented defaults: D001/D002 breach
+> 90% (`diag.cpu_saturation_pct`, recovery 70% per PRD), D004 growth 25%
+> (`diag.leak_growth_pct`), D010 ceilings 5%/10%
+> (`diag.underutilized_{cpu,mem}_pct`). D006 recovery implements the
+> trailing-600 s window dropping below 3 restarts (PRD "none in 600 s"
+> read with §5.1's "findings close"). Exit 137 without `oom_killed` is
+> info-level per the PRD table and this doc's global constraint, despite
+> INCIDENT-REPLAY §5.2's "warn" wording. Demo restart script gained one
+> early restart at 60 s so D006 sees three deltas inside 600 s by 540 s.
+> `cargo fmt`/`clippy`/`audit`/`deny` binaries were unavailable in the
+> sandbox and are not claimed; `cargo test` (349 passed) and
+> `-D warnings` check ran clean. See PROGRESS.md Phase 05 for evidence.
+
 ```console
 cargo fmt --all -- --check && cargo check --locked --all-targets \
   && cargo clippy --locked --all-targets -- -D warnings \
@@ -238,12 +257,12 @@ cargo fmt --all -- --check && cargo check --locked --all-targets \
 
 ## 15. Acceptance criteria
 
-- [ ] All 10 rules implemented with documented window/threshold/cooldown/recovery
-- [ ] Evidence shown inline; observed vs suspected labelled
-- [ ] `exit 137` alone never yields a `crit` OOM finding
-- [ ] Findings resolve and appear as `resolved` in the timeline
-- [ ] Golden scenario test passes with the documented finding set and times
-- [ ] `d`/`i`/`E` navigation works; no-colour mode remains readable
+- [x] All 10 rules implemented with documented window/threshold/cooldown/recovery
+- [x] Evidence shown inline; observed vs suspected labelled
+- [x] `exit 137` alone never yields a `crit` OOM finding
+- [x] Findings resolve and appear as `resolved` in the timeline
+- [x] Golden scenario test passes with the documented finding set and times
+- [x] `d`/`i`/`E` navigation works; no-colour mode remains readable
 
 ## 16. Definition of done
 

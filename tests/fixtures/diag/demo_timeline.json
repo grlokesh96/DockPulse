@@ -1,0 +1,40 @@
+{
+  "scenario": "demo",
+  "duration_s": 720,
+  "subject_id12": "5b1e0c3a9d21",
+  "notes": "Expected diagnostics for the fixed 12-minute demo script (INCIDENT-REPLAY §5.1), as derived by the Phase 05 engine through the reducer. Times are seconds with tolerance windows; D004 opens ~6:00, D003 ~7:20, D005 at the 8:30 die event, D006 ~9:05 in the narrative. All findings resolve by 12:00.",
+  "expected": [
+    {
+      "rule": "D004",
+      "severity": "info",
+      "observedness": "suspected",
+      "opened_s_min": 240,
+      "opened_s_max": 420,
+      "resolved_by_s": 720
+    },
+    {
+      "rule": "D003",
+      "severity": "warn",
+      "observedness": "observed",
+      "opened_s_min": 380,
+      "opened_s_max": 500,
+      "resolved_by_s": 720
+    },
+    {
+      "rule": "D005",
+      "severity": "crit",
+      "observedness": "observed",
+      "opened_s_min": 505,
+      "opened_s_max": 520,
+      "resolved_by_s": 720
+    },
+    {
+      "rule": "D006",
+      "severity": "warn",
+      "observedness": "observed",
+      "opened_s_min": 530,
+      "opened_s_max": 565,
+      "resolved_by_s": 720
+    }
+  ]
+}
