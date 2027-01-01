@@ -261,17 +261,21 @@ fn discovery_reports_all_candidates_when_none_work() {
 
 #[test]
 fn discovery_validates_socket_file_presence() {
-    let unique = format!(
-        "/tmp/dockpulse-sock-check-{}-{}.sock",
+    // NOTE: probe file lives under temp_dir(), not a hardcoded "/tmp/…"
+    // path — a rooted "/tmp" does not exist on Windows (it resolves to
+    // `\tmp` on the current drive), which failed this test in CI there.
+    let unique = std::env::temp_dir().join(format!(
+        "dockpulse-sock-check-{}-{}.sock",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
-    );
-    assert!(!socket_exists(&unique), "missing socket is not a candidate");
+    ));
+    let unique_str = unique.to_str().expect("temp path is UTF-8");
+    assert!(!socket_exists(unique_str), "missing socket is not a candidate");
     std::fs::write(&unique, b"").expect("create probe file");
-    assert!(socket_exists(&unique), "present path counts as a candidate");
+    assert!(socket_exists(unique_str), "present path counts as a candidate");
     let _ = std::fs::remove_file(&unique);
 }
 
@@ -283,6 +287,12 @@ async fn unavailable_podman_socket_is_an_actionable_error() {
     let result = connect_source(&source).await;
     match result {
         Err(EngineError::Unavailable(_) | EngineError::Forbidden(_)) => {}
+        // On non-Unix platforms a Unix endpoint is rejected up front as
+        // incompatible ("unix sockets are not available on this
+        // platform") — that is the actionable outcome there, and the
+        // production mapping is deliberate (see engine::docker).
+        #[cfg(not(unix))]
+        Err(EngineError::Incompatible(_)) => {}
         Err(other) => panic!("expected reachability error, got {other:?}"),
         Ok(_) => panic!("a nonexistent socket must not connect"),
     }
