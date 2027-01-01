@@ -71,7 +71,9 @@ impl Panel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Overlay {
-    Help { scroll: u16 },
+    Help {
+        scroll: u16,
+    },
     /// Filter menu (`f`): hide-stopped/state edits stay a draft until
     /// Enter applies them (Esc discards).
     Filter {
@@ -81,16 +83,22 @@ pub enum Overlay {
     },
     /// Replay scrubber (`t` in replay modes): `pos_ms` is the draft
     /// playhead; Enter jumps, Esc cancels.
-    Scrubber { pos_ms: u64 },
+    Scrubber {
+        pos_ms: u64,
+    },
     /// Guarded-actions menu (`A`, only with `--allow-actions` in live
     /// monitor/record): pick start/stop/restart for the selected
     /// container. `cursor` indexes `ActionKind::ALL`.
-    Actions { cursor: u8 },
+    Actions {
+        cursor: u8,
+    },
     /// Action confirmation dialog. The planned request itself lives
     /// in `AppState::pending_action` (keeping `Overlay: Copy`); this
     /// variant only carries which button is focused — Cancel by
     /// default, always.
-    ConfirmAction { focus_confirm: bool },
+    ConfirmAction {
+        focus_confirm: bool,
+    },
 }
 
 /// Live recording status for the header (refreshed from the writer
@@ -465,10 +473,10 @@ impl Filter {
         if self.hide_stopped && row.state.is_stopped() {
             return false;
         }
-        if let Some(want) = self.state {
-            if row.state != want {
-                return false;
-            }
+        if let Some(want) = self.state
+            && row.state != want
+        {
+            return false;
         }
         if self.text.is_empty() {
             return true;
@@ -669,7 +677,9 @@ impl ContainerTable {
 
     /// True when the display contains at least one group header.
     pub fn has_groups(&self) -> bool {
-        self.display.iter().any(|line| matches!(line, TableLine::Group(..)))
+        self.display
+            .iter()
+            .any(|line| matches!(line, TableLine::Group(..)))
     }
 
     pub fn collapsed_count(&self) -> usize {
@@ -753,9 +763,7 @@ impl ContainerTable {
         }
         let previous = project_at(start - 1, &self.rows, &self.visible);
         let mut prev_start = start - 1;
-        while prev_start > 0
-            && project_at(prev_start - 1, &self.rows, &self.visible) == previous
-        {
+        while prev_start > 0 && project_at(prev_start - 1, &self.rows, &self.visible) == previous {
             prev_start -= 1;
         }
         self.cursor = prev_start;
@@ -783,8 +791,8 @@ impl ContainerTable {
         // rows last); the active sort applies within each group. `sort_by`
         // is stable, so equal keys keep insertion order.
         use std::cmp::Ordering;
-        matched.sort_by(|&a, &b| {
-            match (rows[a].project.as_deref(), rows[b].project.as_deref()) {
+        matched.sort_by(
+            |&a, &b| match (rows[a].project.as_deref(), rows[b].project.as_deref()) {
                 (Some(x), Some(y)) => match x.cmp(y) {
                     Ordering::Equal => compare_rows(sort, descending, &rows[a], &rows[b]),
                     other => other,
@@ -792,8 +800,8 @@ impl ContainerTable {
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
                 (None, None) => compare_rows(sort, descending, &rows[a], &rows[b]),
-            }
-        });
+            },
+        );
         // Display lines (group headers + rows) and the selectable index.
         // Collapsed groups contribute only their header line.
         let mut display: Vec<TableLine> = Vec::with_capacity(matched.len());
@@ -875,7 +883,6 @@ pub struct DropCounters {
     pub failed_samples: u64,
     pub consecutive_failures: u32,
 }
-
 
 impl Default for LogStore {
     fn default() -> Self {
@@ -1025,25 +1032,25 @@ impl AppState {
                 )
             }
         };
-        if settings.mode == Mode::Record {
-            if let Some(runtime) = settings.record_runtime.take() {
-                record_path = runtime.path.clone();
-                let path_display = runtime
-                    .path
-                    .as_ref()
-                    .map_or_else(|| "-".to_owned(), |p| p.display().to_string());
-                let rec = runtime.into_recorder();
-                let started_unix_ms = rec.start_unix_ms();
-                recording = Some(RecordingStatus {
-                    path_display,
-                    started_unix_ms,
-                    elapsed_ms: 0,
-                    events: 0,
-                    bytes: 0,
-                    dropped: 0,
-                });
-                recorder = Some(rec);
-            }
+        if settings.mode == Mode::Record
+            && let Some(runtime) = settings.record_runtime.take()
+        {
+            record_path = runtime.path.clone();
+            let path_display = runtime
+                .path
+                .as_ref()
+                .map_or_else(|| "-".to_owned(), |p| p.display().to_string());
+            let rec = runtime.into_recorder();
+            let started_unix_ms = rec.start_unix_ms();
+            recording = Some(RecordingStatus {
+                path_display,
+                started_unix_ms,
+                elapsed_ms: 0,
+                events: 0,
+                bytes: 0,
+                dropped: 0,
+            });
+            recorder = Some(rec);
         }
         let engine_health = match settings.mode {
             Mode::Monitor | Mode::Record | Mode::Check => EngineHealth::connecting(),
@@ -1258,7 +1265,9 @@ mod tests {
         table.reconcile(vec![web, api, solo]);
         table.select_first();
         assert_eq!(
-            table.toggle_group_collapse().map(|(p, c)| (p.to_string(), c)),
+            table
+                .toggle_group_collapse()
+                .map(|(p, c)| (p.to_string(), c)),
             Some(("shop".to_string(), true))
         );
         assert_eq!(names(&table), ["solo"], "members hidden, header remains");
@@ -1266,7 +1275,9 @@ mod tests {
         // Selection is now the unprojected row; toggling again expands the
         // (only) collapsed group so it stays keyboard-reachable.
         assert_eq!(
-            table.toggle_group_collapse().map(|(p, c)| (p.to_string(), c)),
+            table
+                .toggle_group_collapse()
+                .map(|(p, c)| (p.to_string(), c)),
             Some(("shop".to_string(), false))
         );
         assert_eq!(names(&table), ["api", "web", "solo"]);
@@ -1289,13 +1300,21 @@ mod tests {
         table.select_next_group();
         assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("solo"));
         table.select_next_group();
-        assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("solo"), "clamped at end");
+        assert_eq!(
+            table.selected().map(|r| r.name.as_ref()),
+            Some("solo"),
+            "clamped at end"
+        );
         table.select_prev_group();
         assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("api"));
         table.select_prev_group();
         assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("db"));
         table.select_prev_group();
-        assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("db"), "clamped at start");
+        assert_eq!(
+            table.selected().map(|r| r.name.as_ref()),
+            Some("db"),
+            "clamped at start"
+        );
     }
 
     #[test]
@@ -1379,13 +1398,13 @@ mod tests {
             ascii: false,
             alt_screen: true,
             refresh_ms: 1_000,
-        docker_host: None,
-        mouse: false,
-        history_samples: 60,
-        log_tail: 200,
-        log_limits: crate::logs::LogLimits::default(),
-        diag: crate::config::DiagConfig::default(),
-        record: crate::config::RecordConfig::default(),
+            docker_host: None,
+            mouse: false,
+            history_samples: 60,
+            log_tail: 200,
+            log_limits: crate::logs::LogLimits::default(),
+            diag: crate::config::DiagConfig::default(),
+            record: crate::config::RecordConfig::default(),
             record_runtime: None,
             replay_runtime: None,
             demo_speed: None,

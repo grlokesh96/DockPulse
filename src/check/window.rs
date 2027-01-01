@@ -68,11 +68,7 @@ fn apply_tracked(state: &mut AppState, event: AppEvent, samples: &mut WindowSamp
     update(state, event);
 }
 
-fn drain(
-    state: &mut AppState,
-    rx: &mut mpsc::Receiver<AppEvent>,
-    samples: &mut WindowSamples,
-) {
+fn drain(state: &mut AppState, rx: &mut mpsc::Receiver<AppEvent>, samples: &mut WindowSamples) {
     // poll_once/host tasks enqueue synchronously before returning, so a
     // non-blocking drain sees everything this round produced.
     while let Ok(event) = rx.try_recv() {

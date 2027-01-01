@@ -78,7 +78,7 @@ pub fn exit_code(outcome: &Outcome) -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{exit_status, Outcome};
+    use super::{Outcome, exit_status};
 
     #[test]
     fn passed_is_0() {

@@ -166,9 +166,7 @@ pub fn filter_menu_nav(state: &mut AppState, action: Action) -> Changed {
         return Changed::NONE;
     };
     let next = match action {
-        Action::Down | Action::PageDown | Action::Bottom => {
-            (cursor + 1).min(FILTER_MENU_ROWS - 1)
-        }
+        Action::Down | Action::PageDown | Action::Bottom => (cursor + 1).min(FILTER_MENU_ROWS - 1),
         Action::Up | Action::PageUp | Action::Top => cursor.saturating_sub(1),
         _ => cursor,
     };
@@ -267,13 +265,13 @@ mod tests {
             ascii: false,
             alt_screen: true,
             refresh_ms: 1_000,
-        docker_host: None,
-        mouse: false,
-        history_samples: 60,
-        log_tail: 200,
-        log_limits: crate::logs::LogLimits::default(),
-        diag: crate::config::DiagConfig::default(),
-        record: crate::config::RecordConfig::default(),
+            docker_host: None,
+            mouse: false,
+            history_samples: 60,
+            log_tail: 200,
+            log_limits: crate::logs::LogLimits::default(),
+            diag: crate::config::DiagConfig::default(),
+            record: crate::config::RecordConfig::default(),
             record_runtime: None,
             replay_runtime: None,
             demo_speed: None,

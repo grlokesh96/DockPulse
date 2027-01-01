@@ -11,10 +11,10 @@ use clap::Parser;
 
 use dockpulse::{
     cli::{
-        CheckArgs, Cli, Mode, RecordArgs, RecordRuntime, RecordSink, ReportArgs, ReportFormat,
-        ReplayRuntime, Settings,
+        CheckArgs, Cli, Mode, RecordArgs, RecordRuntime, RecordSink, ReplayRuntime, ReportArgs,
+        ReportFormat, Settings,
     },
-    error::{exit_code, Outcome},
+    error::{Outcome, exit_code},
     record::{limits, writer::RecordStart},
     replay::{Reader, Speed},
 };
@@ -82,17 +82,14 @@ fn main() -> ExitCode {
     if mode == Mode::Replay {
         let Some(file) = cli.replay_file() else {
             eprintln!("dockpulse: replay requires a recording file");
-            return exit_code(&Outcome::Invalid(
-                "replay requires a recording file".into(),
-            ));
+            return exit_code(&Outcome::Invalid("replay requires a recording file".into()));
         };
         let speed = match cli.replay_speed_value() {
             Some(v) => match Speed::from_value(v) {
                 Some(s) => s,
                 None => {
-                    let message = format!(
-                        "--speed {v} is not supported (allowed: 0.25, 0.5, 1, 2, 4, 8)"
-                    );
+                    let message =
+                        format!("--speed {v} is not supported (allowed: 0.25, 0.5, 1, 2, 4, 8)");
                     eprintln!("dockpulse: {message}");
                     return exit_code(&Outcome::Invalid(message));
                 }
@@ -113,17 +110,16 @@ fn main() -> ExitCode {
             }
         }
     }
-    if mode == Mode::Demo {
-        if let Some(v) = cli.demo_speed_value() {
-            match Speed::from_value(v) {
-                Some(s) => settings.demo_speed = Some(s),
-                None => {
-                    let message = format!(
-                        "--speed {v} is not supported (allowed: 0.25, 0.5, 1, 2, 4, 8)"
-                    );
-                    eprintln!("dockpulse: {message}");
-                    return exit_code(&Outcome::Invalid(message));
-                }
+    if mode == Mode::Demo
+        && let Some(v) = cli.demo_speed_value()
+    {
+        match Speed::from_value(v) {
+            Some(s) => settings.demo_speed = Some(s),
+            None => {
+                let message =
+                    format!("--speed {v} is not supported (allowed: 0.25, 0.5, 1, 2, 4, 8)");
+                eprintln!("dockpulse: {message}");
+                return exit_code(&Outcome::Invalid(message));
             }
         }
     }
@@ -156,15 +152,14 @@ fn prepare_record(settings: &mut Settings, args: &RecordArgs) -> Result<bool, St
         args.duration
             .unwrap_or(settings.record.default_duration_secs),
     )?;
-    let max_bytes = limits::validate_max_bytes(
-        args.max_bytes.unwrap_or(settings.record.max_bytes),
-    )?;
-    if let Some(format) = &args.format {
-        if format != "jsonl" {
-            return Err(format!(
-                "--format {format} is not supported (only \"jsonl\" exists)"
-            ));
-        }
+    let max_bytes =
+        limits::validate_max_bytes(args.max_bytes.unwrap_or(settings.record.max_bytes))?;
+    if let Some(format) = &args.format
+        && format != "jsonl"
+    {
+        return Err(format!(
+            "--format {format} is not supported (only \"jsonl\" exists)"
+        ));
     }
     let stats_every = args
         .stats_every_ms
@@ -181,7 +176,10 @@ fn prepare_record(settings: &mut Settings, args: &RecordArgs) -> Result<bool, St
         tool_version: env!("CARGO_PKG_VERSION").to_owned(),
     };
 
-    let to_stdout = args.output.as_deref().is_some_and(|p| p == std::path::Path::new("-"));
+    let to_stdout = args
+        .output
+        .as_deref()
+        .is_some_and(|p| p == std::path::Path::new("-"));
     if to_stdout {
         if args.format.as_deref() != Some("jsonl") {
             return Err(
@@ -206,8 +204,7 @@ fn prepare_record(settings: &mut Settings, args: &RecordArgs) -> Result<bool, St
         .output
         .clone()
         .unwrap_or_else(|| limits::default_output_path(limits::now_unix_ms()));
-    let file = dockpulse::record::open_output(&path, args.force)
-        .map_err(|e| e.message(&path))?;
+    let file = dockpulse::record::open_output(&path, args.force).map_err(|e| e.message(&path))?;
     settings.record_runtime = Some(RecordRuntime {
         start,
         sink: RecordSink::File(file),
@@ -308,7 +305,10 @@ fn run_report_cli(settings: &Settings, args: &ReportArgs) -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("dockpulse: report: cannot write {}: {error}", out_path.display());
+                eprintln!(
+                    "dockpulse: report: cannot write {}: {error}",
+                    out_path.display()
+                );
                 exit_code(&Outcome::Invalid("output write failed".into()))
             }
         },

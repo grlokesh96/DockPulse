@@ -75,10 +75,11 @@ pub fn effective_limit(raw_limit: Option<u64>, host_mem_total: Option<u64>) -> O
         // Zero, or the cgroup "unlimited" sentinel (~2^63 page-counter max).
         return None;
     }
-    if let Some(host) = host_mem_total {
-        if host > 0 && limit >= host {
-            return None;
-        }
+    if let Some(host) = host_mem_total
+        && host > 0
+        && limit >= host
+    {
+        return None;
     }
     Some(limit)
 }
@@ -168,9 +169,7 @@ pub fn derive(
         metrics.mem_used = Some(used);
         metrics.mem_limit = effective_limit(raw.mem_limit_raw, host_mem_total);
         metrics.mem_pct = metrics.mem_limit.and_then(|limit| pct_of(used, limit));
-        metrics.mem_available = metrics
-            .mem_limit
-            .map(|limit| limit.saturating_sub(used));
+        metrics.mem_available = metrics.mem_limit.map(|limit| limit.saturating_sub(used));
     }
 
     let Some(prev) = prev else {
@@ -192,25 +191,38 @@ pub fn derive(
     metrics.reset = reset;
 
     // CPU % — only with a sane, in-window pair of samples.
-    if !reset && dt_ms > 0 && dt_ms <= max_gap_ms {
-        if let (Some(cpu), Some(system)) = (raw.cpu_total_ns, raw.system_ns) {
-            let dcpu = cpu.saturating_sub(prev.cpu_total_ns);
-            let dsystem = system.saturating_sub(prev.system_ns);
-            if dsystem > 0 {
-                let online = raw
-                    .online_cpus
-                    .filter(|v| *v > 0)
-                    .or_else(|| (prev.online_cpus > 0).then_some(prev.online_cpus))
-                    .unwrap_or(1);
-                let value =
-                    (dcpu as f64 / dsystem as f64) * f64::from(online) * 100.0;
-                metrics.cpu_pct = round1(value as f32);
-            }
+    if !reset
+        && dt_ms > 0
+        && dt_ms <= max_gap_ms
+        && let (Some(cpu), Some(system)) = (raw.cpu_total_ns, raw.system_ns)
+    {
+        let dcpu = cpu.saturating_sub(prev.cpu_total_ns);
+        let dsystem = system.saturating_sub(prev.system_ns);
+        if dsystem > 0 {
+            let online = raw
+                .online_cpus
+                .filter(|v| *v > 0)
+                .or_else(|| (prev.online_cpus > 0).then_some(prev.online_cpus))
+                .unwrap_or(1);
+            let value = (dcpu as f64 / dsystem as f64) * f64::from(online) * 100.0;
+            metrics.cpu_pct = round1(value as f32);
         }
     }
 
-    metrics.net_rx_bps = rate(prev.net_rx_bytes, metrics.net_rx_bytes, dt_ms, max_gap_ms, reset);
-    metrics.net_tx_bps = rate(prev.net_tx_bytes, metrics.net_tx_bytes, dt_ms, max_gap_ms, reset);
+    metrics.net_rx_bps = rate(
+        prev.net_rx_bytes,
+        metrics.net_rx_bytes,
+        dt_ms,
+        max_gap_ms,
+        reset,
+    );
+    metrics.net_tx_bps = rate(
+        prev.net_tx_bytes,
+        metrics.net_tx_bytes,
+        dt_ms,
+        max_gap_ms,
+        reset,
+    );
     metrics.blk_read_bps = rate(
         prev.blk_read_bytes,
         raw.blk_read_bytes,

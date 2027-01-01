@@ -10,8 +10,8 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -25,9 +25,7 @@ use crate::{
     engine::{Engine, EngineError, LogFeedChunk, LogStreamKind},
 };
 
-use super::{
-    sanitize, LogBatch, LogLine, StreamKey, BATCH_MAX_BYTES, BATCH_MAX_LINES,
-};
+use super::{BATCH_MAX_BYTES, BATCH_MAX_LINES, LogBatch, LogLine, StreamKey, sanitize};
 
 /// Why a log stream ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +93,7 @@ impl LineAssembler {
         // anyway after sanitization markers).
         const MAX_PARTIAL: usize = 64 * 1024;
         if buf.len() > MAX_PARTIAL {
-            let line: Vec<u8> = buf.drain(..).collect();
+            let line: Vec<u8> = std::mem::take(buf);
             out.push(RawLine {
                 kind: chunk.kind,
                 bytes: line,
@@ -194,17 +192,17 @@ pub async fn run_log_stream(
                 &mut batch_bytes,
                 &mut pending_decode_errors,
             );
-            if batch.len() >= BATCH_MAX_LINES || batch_bytes >= BATCH_MAX_BYTES {
-                if !flush_batch(
+            if (batch.len() >= BATCH_MAX_LINES || batch_bytes >= BATCH_MAX_BYTES)
+                && !flush_batch(
                     &key,
                     &tx,
                     &mut batch,
                     &mut batch_bytes,
                     &mut pending_dropped,
                     &mut pending_decode_errors,
-                ) {
-                    return; // UI gone
-                }
+                )
+            {
+                return; // UI gone
             }
         }
     };
@@ -293,8 +291,7 @@ fn flush_batch(
         Err(mpsc::error::TrySendError::Full(event)) => {
             if let AppEvent::LogBatch(b) = event {
                 *pending_dropped = pending_dropped.saturating_add(b.lines.len() as u32);
-                *pending_decode_errors =
-                    pending_decode_errors.saturating_add(b.decode_errors);
+                *pending_decode_errors = pending_decode_errors.saturating_add(b.decode_errors);
             }
             true
         }
@@ -347,9 +344,7 @@ impl LogStreamManager {
 
     /// Manager that connects lazily to `endpoint` on first use (tests /
     /// fixed-endpoint paths).
-    pub fn with_endpoint(
-        endpoint: Result<crate::engine::endpoint::Endpoint, EngineError>,
-    ) -> Self {
+    pub fn with_endpoint(endpoint: Result<crate::engine::endpoint::Endpoint, EngineError>) -> Self {
         Self {
             engine: None,
             endpoint: Some(endpoint),

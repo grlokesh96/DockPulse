@@ -77,10 +77,8 @@ pub fn validate_duration_secs(value: u64) -> Result<u64, String> {
 pub fn is_forbidden_path(path: &Path) -> bool {
     let mut components = path.components();
     let first_root = matches!(components.next(), Some(Component::RootDir));
-    if first_root {
-        if let Some(Component::Normal(name)) = components.next() {
-            return matches!(name.to_str(), Some("proc" | "sys" | "dev"));
-        }
+    if first_root && let Some(Component::Normal(name)) = components.next() {
+        return matches!(name.to_str(), Some("proc" | "sys" | "dev"));
     }
     false
 }
@@ -118,9 +116,7 @@ fn civil_from_unix(secs: u64) -> (u64, u64, u64, u64, u64, u64) {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if month <= 2 { y + 1 } else { y };
-    (
-        year as u64, month as u64, day as u64, hour, minute, second,
-    )
+    (year as u64, month as u64, day as u64, hour, minute, second)
 }
 
 /// Current Unix epoch milliseconds (0 before the epoch, which cannot occur
@@ -146,13 +142,11 @@ pub fn host_info(include_hostname: bool) -> HostInfo {
     HostInfo {
         os: Some(std::env::consts::OS.to_owned()),
         arch: Some(std::env::consts::ARCH.to_owned()),
-        logical_cpus: std::thread::available_parallelism().ok().map(|n| n.get() as u64),
+        logical_cpus: std::thread::available_parallelism()
+            .ok()
+            .map(|n| n.get() as u64),
         mem_total: mem_total_bytes(),
-        hostname: if include_hostname {
-            hostname()
-        } else {
-            None
-        },
+        hostname: if include_hostname { hostname() } else { None },
     }
 }
 

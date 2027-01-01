@@ -82,9 +82,11 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
                     .unwrap_or_else(|| "engine incompatible with this client".to_owned()),
                 ConnectionState::Disconnected
                 | ConnectionState::Error
-                | ConnectionState::Disabled => state.engine_health.message.clone().unwrap_or_else(
-                    || "engine unreachable - retrying with backoff".to_owned(),
-                ),
+                | ConnectionState::Disabled => state
+                    .engine_health
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "engine unreachable - retrying with backoff".to_owned()),
             },
         };
         frame.render_widget(Paragraph::new(message).block(block).style(theme.dim), area);
@@ -163,10 +165,9 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
                 } else {
                     theme.glyphs.group_open
                 };
-                Some(Row::new(vec![Cell::from(format!(
-                    "{marker} {project} ({count})"
-                ))
-                .style(theme.header)]))
+                Some(Row::new(vec![
+                    Cell::from(format!("{marker} {project} ({count})")).style(theme.header),
+                ]))
             }
             TableLine::Row(idx) => table.row_at(*idx).map(|row| {
                 let worst = state.diag.worst_open_for(&row.id);
@@ -212,7 +213,11 @@ fn cells_for(
     // Worst-open diagnostic severity glyph prefixes the name (glyphs are
     // retained in no-color mode; only styling changes).
     let name_cell = {
-        let name_style = if row.stale { theme.dim } else { Style::default() };
+        let name_style = if row.stale {
+            theme.dim
+        } else {
+            Style::default()
+        };
         let mut spans = Vec::new();
         if let Some(severity) = worst_open {
             let (glyph, _, style) = crate::ui::diagnostics::severity_parts(theme, severity);
@@ -261,9 +266,7 @@ pub fn row_index_at(state: &AppState, area: Rect, mouse_row: u16) -> Option<usiz
     let cursor_pos = state.containers.display_cursor_pos()?;
     let offset = cursor_pos.saturating_sub(height - 1);
     match state.containers.display().get(offset + clicked) {
-        Some(TableLine::Row(row_idx)) => {
-            state.containers.visible_position_of_row(*row_idx)
-        }
+        Some(TableLine::Row(row_idx)) => state.containers.visible_position_of_row(*row_idx),
         _ => None,
     }
 }

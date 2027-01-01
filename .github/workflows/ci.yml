@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gates:
+    name: gates (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust (stable, rustfmt, clippy)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
+      - name: Formatting check
+        run: cargo fmt --all -- --check
+      - name: Compilation check (locked)
+        run: cargo check --locked --all-targets
+      - name: Clippy (locked, warnings denied)
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Tests (locked)
+        run: cargo test --locked
+      - name: Release build (locked, main only)
+        if: github.ref == 'refs/heads/main'
+        run: cargo build --locked --release
+
+  msrv:
+    # Effective MSRV is 1.95, not the originally planned 1.85: the pinned
+    # sysinfo 0.40.5 declares rust-version = 1.95, so a 1.85 job cannot
+    # build this lockfile. See PROGRESS.md (Phase 10 audit).
+    name: msrv (1.95)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust 1.95
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.95"
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
+      - name: Compilation check on MSRV (locked)
+        run: cargo check --locked --all-targets
+      - name: Tests on MSRV (locked)
+        run: cargo test --locked

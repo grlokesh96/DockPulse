@@ -13,10 +13,10 @@
 pub mod window;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -35,8 +35,8 @@ use crate::{
     engine::Engine,
     error::Outcome,
     metrics::host::SysinfoSource,
-    report::{Completeness, FindingGroups, FindingSummary},
     replay::Reader,
+    report::{Completeness, FindingGroups, FindingSummary},
 };
 
 /// Default live sampling window when `--window` is absent.
@@ -114,14 +114,10 @@ pub fn run_check(opts: &CheckOptions, settings: &Settings) -> Result<CheckOutcom
     let interval_ms = settings.refresh_ms.max(250);
     let interval = Duration::from_millis(interval_ms);
     let rounds = opts.samples.map_or_else(
-        || {
-            ((opts.window.as_millis() as u64) / interval_ms).max(1) as usize
-        },
+        || ((opts.window.as_millis() as u64) / interval_ms).max(1) as usize,
         |n| n as usize,
     );
-    let window_span = interval
-        .checked_mul(rounds as u32)
-        .unwrap_or(Duration::MAX);
+    let window_span = interval.checked_mul(rounds as u32).unwrap_or(Duration::MAX);
     let deadline = opts.window.max(window_span) + DEADLINE_GRACE;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -131,10 +127,9 @@ pub fn run_check(opts: &CheckOptions, settings: &Settings) -> Result<CheckOutcom
     runtime.block_on(run_live(opts, settings, interval, rounds, deadline))
 }
 
-fn run_check_recording(path: &PathBuf, settings: &Settings) -> Result<CheckOutcome, String> {
+fn run_check_recording(path: &Path, settings: &Settings) -> Result<CheckOutcome, String> {
     let reader = Reader::open(path).map_err(|e| e.to_string())?;
-    let pass = crate::report::summarize_recording(reader, settings)
-        .map_err(|e| e.to_string())?;
+    let pass = crate::report::summarize_recording(reader, settings).map_err(|e| e.to_string())?;
     let summary = pass.summary;
     let containers = summary.containers.len();
     let evaluated = summary.containers.iter().filter(|c| c.samples > 0).count();
@@ -195,14 +190,8 @@ pub async fn evaluate_live_engine(
         tokio::spawn(async move {
             let source = tokio::task::spawn_blocking(SysinfoSource::new).await;
             if let Ok(source) = source {
-                crate::metrics::collector::run_host_collector(
-                    source,
-                    interval,
-                    clock,
-                    tx,
-                    cancel,
-                )
-                .await;
+                crate::metrics::collector::run_host_collector(source, interval, clock, tx, cancel)
+                    .await;
             }
         })
     };
@@ -274,7 +263,7 @@ fn headless_settings(settings: &Settings) -> Settings {
         mouse: false,
         history_samples: settings.history_samples,
         log_tail: 0,
-        log_limits: settings.log_limits.clone(),
+        log_limits: settings.log_limits,
         diag: settings.diag.clone(),
         record: settings.record.clone(),
         record_runtime: None,
@@ -304,8 +293,14 @@ fn source_value(source: &CheckSource) -> Value {
         } => {
             obj.insert("kind".into(), Value::String("live".into()));
             obj.insert("window_ms".into(), Value::from(*window_ms));
-            obj.insert("samples_requested".into(), Value::from(*samples_requested as u64));
-            obj.insert("rounds_completed".into(), Value::from(*rounds_completed as u64));
+            obj.insert(
+                "samples_requested".into(),
+                Value::from(*samples_requested as u64),
+            );
+            obj.insert(
+                "rounds_completed".into(),
+                Value::from(*rounds_completed as u64),
+            );
         }
         CheckSource::Recording {
             duration_ms,
@@ -336,11 +331,23 @@ pub fn render_check_json(
         "tool_version".into(),
         Value::String(env!("CARGO_PKG_VERSION").to_owned()),
     );
-    root.insert("fail_on".into(), Value::String(opts.fail_on.label().to_owned()));
-    root.insert("outcome".into(), Value::String(outcome_word(outcome).to_owned()));
+    root.insert(
+        "fail_on".into(),
+        Value::String(opts.fail_on.label().to_owned()),
+    );
+    root.insert(
+        "outcome".into(),
+        Value::String(outcome_word(outcome).to_owned()),
+    );
     root.insert("source".into(), source_value(&outcome_data.source));
-    root.insert("containers".into(), Value::from(outcome_data.containers as u64));
-    root.insert("evaluated".into(), Value::from(outcome_data.evaluated as u64));
+    root.insert(
+        "containers".into(),
+        Value::from(outcome_data.containers as u64),
+    );
+    root.insert(
+        "evaluated".into(),
+        Value::from(outcome_data.evaluated as u64),
+    );
     root.insert(
         "evidence_sufficient".into(),
         Value::Bool(outcome_data.evidence_sufficient),
@@ -419,11 +426,7 @@ pub fn render_check_text(
 }
 
 /// Convenience: renders in the requested format.
-pub fn render_check(
-    opts: &CheckOptions,
-    outcome_data: &CheckOutcome,
-    outcome: &Outcome,
-) -> String {
+pub fn render_check(opts: &CheckOptions, outcome_data: &CheckOutcome, outcome: &Outcome) -> String {
     match opts.format {
         CheckFormat::Json => render_check_json(opts, outcome_data, outcome),
         CheckFormat::Text => render_check_text(opts, outcome_data, outcome),

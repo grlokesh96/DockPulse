@@ -8,7 +8,7 @@
 //!
 //! Invalid values are hard errors naming the variable — never the value.
 
-use super::{merge::Layer, ConfigError, ThemeChoice};
+use super::{ConfigError, ThemeChoice, merge::Layer};
 
 fn non_empty(env: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<String> {
     env(key).filter(|v| !v.trim().is_empty())
@@ -40,10 +40,12 @@ pub fn env_layer(env: &dyn Fn(&str) -> Option<String>) -> Result<Layer, ConfigEr
         layer.refresh_ms = Some(value);
     }
     if let Some(raw) = non_empty(env, "DOCKPULSE_THEME") {
-        layer.theme = Some(ThemeChoice::parse(&raw).map_err(|_| ConfigError::Validation {
-            field: "DOCKPULSE_THEME".to_owned(),
-            reason: "expected one of auto, dark, light, no-color".to_owned(),
-        })?);
+        layer.theme = Some(
+            ThemeChoice::parse(&raw).map_err(|_| ConfigError::Validation {
+                field: "DOCKPULSE_THEME".to_owned(),
+                reason: "expected one of auto, dark, light, no-color".to_owned(),
+            })?,
+        );
     }
     if let Some(raw) = non_empty(env, "DOCKPULSE_LOG") {
         layer.record_include_logs = Some(parse_bool(&raw, "DOCKPULSE_LOG")?);
@@ -69,7 +71,12 @@ mod tests {
     use super::*;
 
     fn env_with(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
-        move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
+        move |key| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_owned())
+        }
     }
 
     #[test]

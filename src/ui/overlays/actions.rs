@@ -12,7 +12,7 @@ use ratatui::{
 
 use super::help::centered;
 use crate::{
-    actions::{confirm, ActionKind, ActionRequest},
+    actions::{ActionKind, ActionRequest, confirm},
     app::state::{ContainerState, Health},
     engine::short_id,
     ui::theme::Theme,
@@ -45,7 +45,9 @@ pub fn render_actions(
     for (i, kind) in ActionKind::ALL.iter().enumerate() {
         let selected = i == usize::from(cursor);
         let marker = if selected { theme.glyphs.cursor } else { " " };
-        let valid = target.as_ref().is_none_or(|(_, _, state, _)| kind.allows(*state));
+        let valid = target
+            .as_ref()
+            .is_none_or(|(_, _, state, _)| kind.allows(*state));
         let suffix = if valid {
             String::new()
         } else {
@@ -68,9 +70,7 @@ pub fn render_actions(
             line.style(theme.dim)
         });
     }
-    lines.push(
-        Line::from(" j/k move - Enter chooses - Esc closes").style(theme.dim),
-    );
+    lines.push(Line::from(" j/k move - Enter chooses - Esc closes").style(theme.dim));
     let block = theme.block(" Actions ");
     frame.render_widget(Paragraph::new(lines).block(block), rect);
 }
@@ -106,9 +106,7 @@ pub fn render_confirm(
         Span::raw("  "),
         Span::raw(confirm::buttons_line(focus)),
     ]));
-    lines.push(
-        Line::from(" Tab/arrow switches - Enter activates - Esc cancels").style(theme.dim),
-    );
+    lines.push(Line::from(" Tab/arrow switches - Enter activates - Esc cancels").style(theme.dim));
     let title = format!(" {} ", confirm::title(request.kind));
     let block = theme.block(title.as_str());
     frame.render_widget(Paragraph::new(lines).block(block), rect);
@@ -130,7 +128,9 @@ fn capitalize(label: &str) -> String {
 }
 
 /// Target line data for the menu, from a selected row.
-pub fn target_of(row: &crate::app::state::ContainerRow) -> (String, String, ContainerState, Health) {
+pub fn target_of(
+    row: &crate::app::state::ContainerRow,
+) -> (String, String, ContainerState, Health) {
     let name = if row.name.is_empty() {
         short_id(&row.id)
     } else {

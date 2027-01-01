@@ -24,8 +24,8 @@ use dockpulse::{
     },
     cli::{Mode, Settings},
     clock::{Clock, RealClock},
-    collect::{EngineCollector, CollectorConfig, ENGINE_QUEUE},
-    engine::{discovery::EngineKind, mock::MockEngine, ContainerInfo, ContainerStatsRaw},
+    collect::{CollectorConfig, ENGINE_QUEUE, EngineCollector},
+    engine::{ContainerInfo, ContainerStatsRaw, discovery::EngineKind, mock::MockEngine},
     logs::{LogLimits, LogStreamManager},
     ui::theme::ThemeKind,
 };
@@ -101,10 +101,10 @@ fn rss_kb() -> u64 {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         for line in text.lines() {
             for key in keys {
-                if let Some(rest) = line.strip_prefix(key) {
-                    if let Some(n) = rest.split_whitespace().next().and_then(|s| s.parse().ok()) {
-                        return n;
-                    }
+                if let Some(rest) = line.strip_prefix(key)
+                    && let Some(n) = rest.split_whitespace().next().and_then(|s| s.parse().ok())
+                {
+                    return n;
                 }
             }
         }
@@ -152,8 +152,10 @@ async fn run_scale(containers: usize, seconds: u64, record: bool, interval_ms: u
         let sweeps = sweeps.clone();
         let gaps = gaps.clone();
         tokio::spawn(async move {
-            let mut collector =
-                EngineCollector::new(CollectorConfig::new(Duration::from_millis(interval_ms), None), clock);
+            let mut collector = EngineCollector::new(
+                CollectorConfig::new(Duration::from_millis(interval_ms), None),
+                clock,
+            );
             let mut round = 0u64;
             let mut last_start: Option<Instant> = None;
             loop {
@@ -164,11 +166,16 @@ async fn run_scale(containers: usize, seconds: u64, record: bool, interval_ms: u
                 }
                 let start = Instant::now();
                 if let Some(prev) = last_start {
-                    gaps.lock().expect("gaps").push(prev.elapsed().as_millis() as u64);
+                    gaps.lock()
+                        .expect("gaps")
+                        .push(prev.elapsed().as_millis() as u64);
                 }
                 last_start = Some(start);
                 let _ = collector.poll_once(mock.as_ref(), &tx).await;
-                sweeps.lock().expect("sweeps").push(start.elapsed().as_nanos() as u64);
+                sweeps
+                    .lock()
+                    .expect("sweeps")
+                    .push(start.elapsed().as_nanos() as u64);
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
             }
         })
@@ -251,7 +258,11 @@ async fn run_scale(containers: usize, seconds: u64, record: bool, interval_ms: u
     let gaps = gaps.lock().expect("gaps").clone();
     eprintln!(
         "SCALE containers={containers} seconds={} record={record} rounds={} sweep_median_ms={:.3} sweep_p95_ms={:.3} achieved_interval_ms={} tick_lag_p50_ms={:.3} tick_lag_p99_ms={:.3} applied_events={applied} reducer_busy_pct={:.2} rss_kb={} cpu_s={:.2}",
-        if soak { soak_start.elapsed().as_secs() } else { seconds },
+        if soak {
+            soak_start.elapsed().as_secs()
+        } else {
+            seconds
+        },
         sweeps.len(),
         percentile(sweeps.clone(), 0.5) as f64 / 1e6,
         percentile(sweeps.clone(), 0.95) as f64 / 1e6,
@@ -263,7 +274,6 @@ async fn run_scale(containers: usize, seconds: u64, record: bool, interval_ms: u
         cpu_seconds(),
     );
 }
-
 
 fn run_host(samples: usize) {
     use dockpulse::metrics::{host::SysinfoSource, source::HostSource};

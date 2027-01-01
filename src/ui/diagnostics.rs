@@ -94,9 +94,6 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
             .skip(skip)
             .take(inner_height)
             .collect::<Vec<Line<'static>>>()
-            .into_iter()
-            .map(Line::from)
-            .collect()
     };
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }

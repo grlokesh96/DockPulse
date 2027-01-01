@@ -29,7 +29,7 @@ Contingency: +30 % for review latency and platform surprises.
 |---------|----------|------|
 | `0.1.0` (MVP) | Phases 01–06: dashboard, host metrics, Docker monitoring, logs, diagnostics, record/replay/report-reader, deterministic demo | Phases 01–06 exit criteria |
 | `0.9.0` | Phases 07–08: `check`/`report`, Podman, guarded actions | Automation + action guard tests |
-| `1.0.0` | Phase 09 measured budgets + Phase 10 release engineering | All five gates on three OSes, artefact verification |
+| `1.0.0` | Phase 09 measured budgets + Phase 10 release engineering | Five gates in CI on three OSes, artefact verification; production publish approval-gated after the release PR |
 
 ## Capability status board
 
@@ -37,27 +37,27 @@ Contingency: +30 % for review latency and platform surprises.
 |-----------|--------|-------|
 | CLI (`monitor`, `demo`, help/version, exit 2 for non-TTY) | **done** | 00 |
 | Terminal lifecycle + panic-safe restoration | **done** | 00 |
-| Adaptive layout, keymap, themes, sparklines | planned | 01 |
-| Deterministic demo (replay engine) | planned | 01 |
-| Host CPU/mem/swap/disk/net/uptime/load | planned | 02 |
-| Docker read-only monitoring (100+) | planned | 03 |
-| Sanitised log streaming + search | planned | 04 |
-| TOML + env configuration | planned | 04 |
-| 10 diagnostic rules with evidence | planned | 05 |
-| `record` / `replay` / offline guarantee | planned | 06 |
-| `check` / `report` (JSON, CSV, exit codes) | planned | 07 |
-| Podman (rootless/rootful) | planned | 08 |
-| Guarded actions (`--allow-actions`) | planned | 08 |
-| Measured performance budgets | planned | 09 |
-| CI/CD, SBOM, signed artefacts | planned | 10 |
-| Windows 11 / macOS native verification | planned, **unverified** | 10 |
+| Adaptive layout, keymap, themes, sparklines | **done** | 01 |
+| Deterministic demo (replay engine) | **done** | 01 |
+| Host CPU/mem/swap/disk/net/uptime/load | **done** | 02 |
+| Docker read-only monitoring (100+) | **done** (live-daemon run unverified) | 03 |
+| Sanitised log streaming + search | **done** (live-daemon path unverified) | 04 |
+| TOML + env configuration | **done** | 04 |
+| 10 diagnostic rules with evidence | **done** | 05 |
+| `record` / `replay` / offline guarantee | **done** | 06 |
+| `check` / `report` (JSON, CSV, exit codes) | **done** | 07 |
+| Podman (rootless/rootful) | **done** (live matrix unverified) | 08 |
+| Guarded actions (`--allow-actions`) | **done** | 08 |
+| Measured performance budgets | **done** in sandbox (2 h soak incomplete) | 09 |
+| CI/CD, SBOM, checksummed artefacts | **done** in release candidate (publish approval-gated) | 10 |
+| Windows 11 / macOS native verification | CI build+test; manual terminal checklist unverified | 10 |
 | Multi-host, Kubernetes, web UI | **never** | — |
 
 ## Explicitly deferred (post-1.0)
 
 Compressed recordings (`.jsonl.zst`) · incident diffing/merge · `--from/--to` export ·
 pinned multi-container logs beyond 4 · mouse polish · `.deb`/`.rpm`/Homebrew/Scoop
-manifests · musl static builds · Prometheus export (rejected for 1.0: it adds a
+manifests · musl static builds (unsupported in 1.0) · Prometheus export (rejected for 1.0: it adds a
 server) · record-from-UI (PRD PQ-1) · `check --from` extension (PQ-3) is in scope for
 Phase 07 if cheap.
 

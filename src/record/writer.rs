@@ -16,9 +16,9 @@ use std::{
     fs::File,
     io::{self, BufWriter, Write},
     sync::{
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
-        Arc, Mutex,
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -26,8 +26,8 @@ use std::{
 
 use super::{
     limits::{
-        now_unix_ms, BUFFER_BYTES, END_RESERVE_BYTES, FLUSH_BYTES, FLUSH_INTERVAL_MS,
-        QUEUE_CAPACITY, SCHEMA,
+        BUFFER_BYTES, END_RESERVE_BYTES, FLUSH_BYTES, FLUSH_INTERVAL_MS, QUEUE_CAPACITY, SCHEMA,
+        now_unix_ms,
     },
     schema::{self, EndBody, HeaderBody, HeaderHost, HeaderOptions, RecordEvent},
 };
@@ -167,7 +167,10 @@ impl EventSink for StdoutSink {
 }
 
 enum Control {
-    Line { t_ms: u64, text: String },
+    Line {
+        t_ms: u64,
+        text: String,
+    },
     Finalise(FinaliseReason),
     /// Producer went away without finalise (panic/shutdown race): the
     /// best honest marker is an `error` end line.
@@ -232,9 +235,8 @@ impl Recorder {
         let writer_stats = Arc::clone(&stats);
         let writer_seq = Arc::clone(&seq_counter);
         let max_bytes = start.max_bytes;
-        let handle = std::thread::spawn(move || {
-            run_writer(sink, rx, writer_stats, writer_seq, max_bytes)
-        });
+        let handle =
+            std::thread::spawn(move || run_writer(sink, rx, writer_stats, writer_seq, max_bytes));
 
         let recorder = Self {
             tx,
@@ -328,21 +330,21 @@ impl Recorder {
     /// requested reason is ignored and its recorded reason stands.
     pub fn finalise(mut self, reason: FinaliseReason) -> RecordStats {
         let _ = self.tx.send(Control::Finalise(reason));
-        if let Some(handle) = self.handle.take() {
-            if let Ok(stats) = handle.join() {
-                let mut out = self.snapshot();
-                out.events = stats.events;
-                out.bytes = stats.bytes;
-                out.refused_events = stats.refused_events;
-                out.last_seq = stats.last_seq;
-                if stats.reason.is_some() {
-                    out.reason = stats.reason.clone();
-                }
-                if stats.error.is_some() {
-                    out.error = stats.error.clone();
-                }
-                return out;
+        if let Some(handle) = self.handle.take()
+            && let Ok(stats) = handle.join()
+        {
+            let mut out = self.snapshot();
+            out.events = stats.events;
+            out.bytes = stats.bytes;
+            out.refused_events = stats.refused_events;
+            out.last_seq = stats.last_seq;
+            if stats.reason.is_some() {
+                out.reason = stats.reason.clone();
             }
+            if stats.error.is_some() {
+                out.error = stats.error.clone();
+            }
+            return out;
         }
         self.snapshot()
     }
@@ -410,8 +412,7 @@ where
                 let mut bytes = text.into_bytes();
                 bytes.push(b'\n');
                 let cost = bytes.len() as u64;
-                if written_bytes.saturating_add(cost)
-                    > max_bytes.saturating_sub(END_RESERVE_BYTES)
+                if written_bytes.saturating_add(cost) > max_bytes.saturating_sub(END_RESERVE_BYTES)
                 {
                     finalised = Some(FinaliseReason::SizeLimit);
                     bump(&stats, |s| {
@@ -500,7 +501,9 @@ where
         (
             s.as_ref().map_or(0, |s| s.dropped_record_events),
             s.as_ref().map_or(0, |s| s.oversized_events),
-            s.as_ref().map_or(0, |s| s.refused_events).saturating_add(refused),
+            s.as_ref()
+                .map_or(0, |s| s.refused_events)
+                .saturating_add(refused),
         )
     };
     let final_stats = RecordStats {
@@ -545,10 +548,10 @@ mod tests {
 
     impl EventSink for MemSink {
         fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-            if let Some(limit) = self.fail_after {
-                if self.buf.len() + bytes.len() > limit {
-                    return Err(io::Error::new(io::ErrorKind::StorageFull, "no space"));
-                }
+            if let Some(limit) = self.fail_after
+                && self.buf.len() + bytes.len() > limit
+            {
+                return Err(io::Error::new(io::ErrorKind::StorageFull, "no space"));
             }
             self.buf.extend_from_slice(bytes);
             Ok(())

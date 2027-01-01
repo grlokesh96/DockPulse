@@ -91,10 +91,10 @@ pub fn sanitize(input: &str) -> Cow<'_, str> {
                                 changed = true;
                                 i += 2;
                                 match next {
-                                    0x9B => state = State::Csi,       // 8-bit CSI
-                                    0x9D => state = State::Osc,       // 8-bit OSC
+                                    0x9B => state = State::Csi,               // 8-bit CSI
+                                    0x9D => state = State::Osc,               // 8-bit OSC
                                     0x90 | 0x9E | 0x9F => state = State::Str, // DCS/PM/APC
-                                    _ => {}                           // plain C1: dropped
+                                    _ => {}                                   // plain C1: dropped
                                 }
                             }
                             _ => {
@@ -109,10 +109,7 @@ pub fn sanitize(input: &str) -> Cow<'_, str> {
                         // (E2 80 AA..AE / E2 81 A6..A9): intercept them.
                         if b == 0xE2
                             && matches!(bytes.get(i + 1), Some(&0x80) | Some(&0x81))
-                            && matches!(
-                                bytes.get(i + 2),
-                                Some(0xAA..=0xAE) | Some(0xA6..=0xA9)
-                            )
+                            && matches!(bytes.get(i + 2), Some(0xAA..=0xAE) | Some(0xA6..=0xA9))
                         {
                             changed = true;
                             out.push(b'?');
@@ -174,7 +171,7 @@ pub fn sanitize(input: &str) -> Cow<'_, str> {
                     state = State::Ground;
                     i += 1;
                 }
-                0x30..=0x3F | 0x20..=0x2F => {
+                0x20..=0x3F => {
                     i += 1;
                 }
                 ESC => {

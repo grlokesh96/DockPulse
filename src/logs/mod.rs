@@ -358,7 +358,11 @@ mod tests {
         for i in 0..20 {
             by_bytes.push_line(line_at(&"y".repeat(50), i));
         }
-        assert!(by_bytes.len() < 500, "byte cap bound first: {}", by_bytes.len());
+        assert!(
+            by_bytes.len() < 500,
+            "byte cap bound first: {}",
+            by_bytes.len()
+        );
         assert!(by_bytes.bytes() <= 300);
 
         // Line cap binds first when lines are short.

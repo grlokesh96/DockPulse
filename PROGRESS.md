@@ -785,7 +785,7 @@ Demo/replay/check/report cannot execute — gated in the reducer
 | 07 Automation | **implemented** | 462 tests, 5.11 MiB binary; exit-code matrix + golden JSON + CSV escaping pinned by `tests/cli_check.rs` + `tests/cli_report.rs`; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 08 Podman + actions | **implemented** | 511 tests, 5.25 MiB binary; Podman adapter + guarded actions pinned by `tests/podman_engine.rs` + `tests/actions_guard.rs`; live Podman matrix unverified (no daemon in sandbox); fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 09 Performance | **implemented** | 511 tests, 4.41 MiB binary; sandbox-measured budgets + profile decision + diag cap-churn fix (`docs/planning/PERFORMANCE-RESULTS.md`); 2 h soak trace + live-daemon legs pending per results §6/§10; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
-| 10 Release | planned | depends on all |
+| 10 Release | **candidate implemented, publish approval-gated** | audit in `docs/planning/RELEASE-AUDIT.md`; CI/audit/SBOM/release workflows on `release/phase-10-v1.0.0`; production release NOT published |
 
 ## Verified capability matrix (repository-level)
 
@@ -823,3 +823,68 @@ Demo/replay/check/report cannot execute — gated in the reducer
    `tests/fixtures/diag/demo_timeline.json` remains the shared findings
    contract.
 4. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.
+
+---
+
+## Phase 10 — Production release v1.0.0 (release candidate)
+
+Status: **implemented on branch `release/phase-10-v1.0.0`; production
+release NOT published** (approval-gated, see below). Full audit:
+`docs/planning/RELEASE-AUDIT.md`.
+
+- Master Plan / Phase 01–09 acceptance audit completed (see audit doc):
+  foundation, dashboard, host metrics, diagnostics, record/replay and
+  automation verified on Linux x86_64; Docker/Podman live-daemon paths
+  implemented and fixture/MockEngine-verified but **not** exercised
+  against a real daemon (none in sandbox); Phase 09 soak incomplete.
+- Pre-existing gate debt found and fixed: the tree had never passed
+  `cargo fmt --check` or Clippy with a full toolchain (Phases 03–09
+  recorded the binaries as unavailable). Mechanical formatting plus
+  lint fixes (and three targeted `#[allow]`s); suite still passes.
+- Effective MSRV corrected 1.85 → 1.95 (pinned sysinfo 0.40.5 requires
+  it); `Cargo.toml` version 1.0.0, repository/keywords/categories set.
+  The MSRV correction surfaced 28 let-chain `collapsible_if` lints;
+  Clippy rewrites applied, suite re-run green.
+- Dependency security: `cargo audit --deny warnings` found **no
+  vulnerabilities**; tokio unsoundness (RUSTSEC-2026-0386) fixed by
+  pin bump 1.50.0 → 1.55.1, ratatui-bound `lru`/`paste` advisories are
+  documented exceptions in `.cargo/audit.toml` + `deny.toml` (see
+  RELEASE-AUDIT.md findings 6–7). `cargo deny check` passes
+  (advisories/bans/licences/sources ok; duplicate-version warnings
+  for syn/unicode-width/windows-link/windows-sys as configured).
+- CI (`.github/workflows/ci.yml`): fmt/check/clippy/test on
+  Linux/Windows/macOS + MSRV 1.95 job, `--locked`, pinned action SHAs,
+  `contents: read`. `audit.yml`: `cargo audit --deny warnings` +
+  `cargo deny check` (`deny.toml`), weekly and on lockfile changes.
+  `bench.yml`: micro-benches with raw output uploaded (sandbox
+  baselines are not comparable on hosted runners).
+- Release workflow (`release.yml`): five ADR-0013 targets on native
+  runners, CycloneDX SBOM, `SHA256SUMS` generated and verified before
+  any publication, optional keyless cosign signing of the sums file.
+  Publishing requires a tag or explicit `publish=true` **and** approval
+  in the `production-release` environment. Candidate mode
+  (`workflow_dispatch`, publish=false) uploads workflow artefacts only.
+- Docs: `CHANGELOG.md` (1.0.0), `.github/release-notes/v1.0.0.md`,
+  `docs/planning/RELEASE-CHECKLIST.md`, `RELEASE-AUDIT.md`, README
+  installation/verification/upgrade sections, ROADMAP + compatibility
+  matrix truth pass, PR/issue templates, project skill doc.
+
+Local verification on this branch (Linux x86_64, musl sandbox):
+fmt/check/clippy (`-D warnings`)/test all pass — 511 passed, 0 failed,
+1 ignored (live_engine) — after the tokio 1.55.1 bump and the
+collapsible-if rewrites. Release binary 4,745,552 bytes (4.53 MiB)
+`[measured]`; `--version` prints `dockpulse 1.0.0`; `--help`/invalid
+flag (exit 2)/non-TTY monitor (exit 2) verified; PTY `monitor` and
+`demo` quit 0 on `q`; `demo --record` → `report` (JSON/CSV/text) and
+`check --from` (exit 1 on the demo's critical finding) verified
+headlessly. SBOM generated with cargo-cyclonedx 0.5.10
+(`--format json --spec-version 1.5 --target all`): CycloneDX 1.5,
+176 components from the locked tree. A local musl candidate archive
+was packaged, SHA-256 checksummed and verified (`sha256sum -c`), and
+clean-installed from the archive (`--version` OK). The five release
+target archives are built by `release.yml` on native CI runners —
+local verification in this sandbox is Linux x86_64 (musl host) only.
+
+Blockers recorded in RELEASE-AUDIT.md: live Docker/Podman daemon runs,
+Windows/macOS manual terminal checklist, 2 h soak completion, and no
+long-lived signing certificate (checksums + optional keyless signing).

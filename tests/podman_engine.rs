@@ -8,12 +8,16 @@ use std::sync::Arc;
 use dockpulse::{
     app::state::{ContainerId, ContainerState, Health},
     engine::{
+        Engine, EngineError,
         discovery::{
-            candidates, connect_source, no_engine_error, remediate, socket_exists, EngineKind,
-            EngineSource,
+            EngineKind, EngineSource, candidates, connect_source, no_engine_error, remediate,
+            socket_exists,
         },
-        dto, endpoint::Endpoint, podman::container_from_podman_value, stats, Engine,
-        mock::MockEngine, EngineError,
+        dto,
+        endpoint::Endpoint,
+        mock::MockEngine,
+        podman::container_from_podman_value,
+        stats,
     },
 };
 
@@ -140,10 +144,7 @@ fn podman_restart_policy_differs_but_no_spike() {
     });
     let info = container_from_podman_value(&entry).expect("maps");
     assert_eq!(info.state, ContainerState::Restarting);
-    let raw = dto::stats_from_response(
-        &fixture("stats_rootless_cgroupv2.json"),
-        &info.id,
-    );
+    let raw = dto::stats_from_response(&fixture("stats_rootless_cgroupv2.json"), &info.id);
     let metrics = stats::derive(&raw, None, 1_000, 1_000, None);
     // First sample: gauges only, no rate spike from missing prev.
     assert_eq!(metrics.cpu_pct, None);
@@ -168,8 +169,12 @@ fn libpod_shaped_entries_map() {
 
 #[test]
 fn version_detection_covers_compat_and_libpod() {
-    assert!(dto::version_indicates_podman(&fixture("version_compat.json")));
-    assert!(dto::version_indicates_podman(&fixture("version_libpod.json")));
+    assert!(dto::version_indicates_podman(&fixture(
+        "version_compat.json"
+    )));
+    assert!(dto::version_indicates_podman(&fixture(
+        "version_libpod.json"
+    )));
     let info = dto::version_from_response(&fixture("version_compat.json"));
     assert!(info.is_podman);
     assert_eq!(info.server_version.as_deref(), Some("4.9.3"));
@@ -200,7 +205,11 @@ fn rootless_permission_maps_to_remediation() {
 #[test]
 fn discovery_prefers_explicit_host() {
     for kind in [EngineKind::Auto, EngineKind::Docker, EngineKind::Podman] {
-        let got = candidates(kind, Some("unix:///tmp/explicit.sock"), Some("/run/user/1000"));
+        let got = candidates(
+            kind,
+            Some("unix:///tmp/explicit.sock"),
+            Some("/run/user/1000"),
+        );
         assert_eq!(got.len(), 1, "{kind:?} must not probe past explicit");
     }
 }
@@ -213,7 +222,11 @@ fn discovery_finds_rootless_socket_from_xdg() {
         Endpoint::Unix("/run/user/1000/podman/podman.sock".into())
     );
     let got = candidates(EngineKind::Auto, None, Some("/run/user/1000"));
-    assert_eq!(got[0], Endpoint::platform_default(), "auto tries Docker first");
+    assert_eq!(
+        got[0],
+        Endpoint::platform_default(),
+        "auto tries Docker first"
+    );
     assert_eq!(
         got[1],
         Endpoint::Unix("/run/user/1000/podman/podman.sock".into())

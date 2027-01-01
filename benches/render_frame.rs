@@ -11,12 +11,12 @@ use dockpulse::{
         update::update,
     },
     cli::{Mode, Settings},
-    engine::discovery::EngineKind,
     engine::ContainerInfo,
+    engine::discovery::EngineKind,
     logs::LogLimits,
     ui::{self, theme::ThemeKind},
 };
-use ratatui::{backend::TestBackend, Terminal};
+use ratatui::{Terminal, backend::TestBackend};
 
 fn settings() -> Settings {
     Settings {
@@ -95,10 +95,10 @@ fn rss_kb() -> u64 {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         for line in text.lines() {
             for key in keys {
-                if let Some(rest) = line.strip_prefix(key) {
-                    if let Some(n) = rest.split_whitespace().next().and_then(|s| s.parse().ok()) {
-                        return n;
-                    }
+                if let Some(rest) = line.strip_prefix(key)
+                    && let Some(n) = rest.split_whitespace().next().and_then(|s| s.parse().ok())
+                {
+                    return n;
                 }
             }
         }

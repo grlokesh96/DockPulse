@@ -13,8 +13,16 @@ needs no daemon of its own, and sips resources (~6 MiB RAM at idle).
 
 ## ⚡ Quick start
 
-**You'll need:** Rust 1.85+ (for building) and a terminal.
-Docker or Podman is optional — only for live container data.
+**You'll need:** a terminal, and optionally Docker or Podman for live
+container data. Building from source needs Rust 1.95+.
+
+### Option A — prebuilt binary (easiest)
+
+Grab the archive for your platform (Linux / macOS / Windows) from the
+[GitHub Releases page](https://github.com/grlokesh96/DockPulse/releases),
+verify it against `SHA256SUMS`, unpack, and run `./dockpulse`.
+
+### Option B — build from source
 
 ```bash
 git clone https://github.com/grlokesh96/DockPulse.git
@@ -136,7 +144,7 @@ Confirmations show the exact API call, default to **Cancel**, expire after
 ## 🧑‍💻 For developers
 
 ```bash
-cargo test --locked --offline   # full suite (511 tests)
+cargo test --locked --offline   # full test suite
 cargo build --release           # optimized binary -> target/release/dockpulse
 ./scripts/size.sh               # binary size report
 ./scripts/bench.sh              # micro-benchmarks vs committed baselines

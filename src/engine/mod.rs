@@ -16,12 +16,7 @@ pub mod mock;
 pub mod podman;
 pub mod stats;
 
-use std::{
-    fmt,
-    future::Future,
-    pin::Pin,
-    sync::Arc,
-};
+use std::{fmt, future::Future, pin::Pin, sync::Arc};
 
 use crate::{
     app::state::{ContainerId, ContainerState, Health},
@@ -30,8 +25,7 @@ use crate::{
 
 /// A boxed, object-safe engine future. The trait stays dyn-compatible so the
 /// collector can hold `Arc<dyn Engine>` and tests can swap engines freely.
-pub type EngineFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, EngineError>> + Send + 'a>>;
+pub type EngineFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, EngineError>> + Send + 'a>>;
 
 /// Container engine. Monitoring is read-only by default: the three
 /// lifecycle methods at the bottom exist only behind the guarded
@@ -48,16 +42,10 @@ pub trait Engine: Send + Sync {
     fn list_containers(&self) -> EngineFuture<'_, Vec<ContainerInfo>>;
 
     /// One container by id. `NotFound` when the container disappeared.
-    fn inspect_container<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerInfo>;
+    fn inspect_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerInfo>;
 
     /// One-shot raw counters for a container (no streaming socket held open).
-    fn stats_once<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerStatsRaw>;
+    fn stats_once<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerStatsRaw>;
 
     /// Container lifecycle events in `(since_unix_ms, until_unix_ms]`.
     /// Poll-based by design: the collector asks with a short window each
@@ -119,8 +107,9 @@ pub struct LogFeedChunk {
 }
 
 /// A boxed, object-safe log stream.
-pub type LogStream<'a> =
-    std::pin::Pin<Box<dyn futures_util::stream::Stream<Item = Result<LogFeedChunk, EngineError>> + Send + 'a>>;
+pub type LogStream<'a> = std::pin::Pin<
+    Box<dyn futures_util::stream::Stream<Item = Result<LogFeedChunk, EngineError>> + Send + 'a>,
+>;
 
 /// Why an engine call failed. Messages are operator-safe by construction:
 /// they never contain socket paths, credentials, environment values, or raw
@@ -158,7 +147,9 @@ impl EngineError {
             Self::Unavailable(_) | Self::Forbidden(_) | Self::Timeout | Self::Incompatible(_) => {
                 true
             }
-            Self::Api { status, .. } => *status == 0 || *status >= 500 || *status == 401 || *status == 403,
+            Self::Api { status, .. } => {
+                *status == 0 || *status >= 500 || *status == 401 || *status == 403
+            }
             Self::NotFound(_) | Self::InvalidResponse(_) | Self::Unsupported(_) => false,
         }
     }
@@ -359,16 +350,19 @@ pub fn parse_rfc3339_ms(raw: &str) -> Option<UnixMs> {
     if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
         return None;
     }
-    let num = |range: std::ops::Range<usize>| -> Option<i64> {
-        raw.get(range)?.parse().ok()
-    };
+    let num = |range: std::ops::Range<usize>| -> Option<i64> { raw.get(range)?.parse().ok() };
     let year: i64 = num(0..4)?;
     let month: i64 = num(5..7)?;
     let day: i64 = num(8..10)?;
     let hour: i64 = num(11..13)?;
     let minute: i64 = num(14..16)?;
     let second: i64 = num(17..19)?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
         return None;
     }
     // Fractional seconds (any precision; truncated to milliseconds).
@@ -386,7 +380,8 @@ pub fn parse_rfc3339_ms(raw: &str) -> Option<UnixMs> {
     // Zone: Z or ±HH:MM (also tolerates ±HHMM / ±HH).
     let offset_ms: i64 = if rest == "Z" || rest == "z" {
         0
-    } else if let Some(tail) = rest.strip_prefix('+').or_else(|| rest.strip_prefix('-')) {
+    } else {
+        let tail = rest.strip_prefix('+').or_else(|| rest.strip_prefix('-'))?;
         let sign: i64 = if rest.starts_with('-') { -1 } else { 1 };
         let cleaned = tail.replace(':', "");
         if cleaned.len() < 2 || !cleaned.bytes().all(|b| b.is_ascii_digit()) {
@@ -399,8 +394,6 @@ pub fn parse_rfc3339_ms(raw: &str) -> Option<UnixMs> {
             0
         };
         sign * (oh * 3_600_000 + om * 60_000)
-    } else {
-        return None;
     };
     let days = days_from_civil(year, month as u32, day as u32);
     let local_ms = (((days * 24 + hour) * 60 + minute) * 60 + second) * 1_000 + millis;
@@ -677,7 +670,10 @@ mod tests {
     #[test]
     fn rfc3339_parses_offsets_and_fractions() {
         // 2026-01-01T00:00:00Z
-        assert_eq!(parse_rfc3339_ms("2026-01-01T00:00:00Z"), Some(1_767_225_600_000));
+        assert_eq!(
+            parse_rfc3339_ms("2026-01-01T00:00:00Z"),
+            Some(1_767_225_600_000)
+        );
         // Same instant at +01:00.
         assert_eq!(
             parse_rfc3339_ms("2026-01-01T01:00:00.5+01:00"),

@@ -61,8 +61,7 @@ impl LogFilter {
 
     /// True when the line's text contains the query (search navigation).
     pub fn text_matches(&self, line: &LogLine) -> bool {
-        !self.query_lower.is_empty()
-            && line.text.to_lowercase().contains(&self.query_lower)
+        !self.query_lower.is_empty() && line.text.to_lowercase().contains(&self.query_lower)
     }
 }
 

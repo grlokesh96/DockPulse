@@ -168,7 +168,9 @@ mod tests {
     fn csv_has_header_rows_and_lf_endings() {
         let out = render_csv(&summary_with(container("api", "app:2.4.1"), Vec::new()));
         assert!(out.starts_with("container,image,stat,value,unit\n"));
-        assert!(out.contains("\nfinding,rule,severity,subject,first_seen_ms,last_seen_ms,evidence\n"));
+        assert!(
+            out.contains("\nfinding,rule,severity,subject,first_seen_ms,last_seen_ms,evidence\n")
+        );
         assert!(!out.contains('\r'), "CRLF leaked into CSV");
         assert!(!out.contains('\u{1b}'));
         assert!(out.contains("api,app:2.4.1,cpu_pct_peak,30,%\n"));
@@ -213,7 +215,9 @@ mod tests {
         };
         let out = render_csv(&summary_with(container("api", "app:1"), vec![finding]));
         assert!(
-            out.contains("finding,D003,warn,5b1e0c3a9d21,440000,509000,mem_pct=93.9;mem_used=504365056\n"),
+            out.contains(
+                "finding,D003,warn,5b1e0c3a9d21,440000,509000,mem_pct=93.9;mem_used=504365056\n"
+            ),
             "finding row malformed:\n{out}"
         );
     }

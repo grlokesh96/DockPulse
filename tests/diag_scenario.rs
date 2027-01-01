@@ -71,7 +71,7 @@ fn demo_scenario_yields_expected_findings() {
                 .find(|f| f.rule == RuleId::D004)
                 .expect("D004 open at 400s");
             assert_eq!(d004.observedness, dockpulse::diag::Observedness::Suspected);
-            assert_eq!(d004.evidence.get("growth_pct").is_some(), true);
+            assert!(d004.evidence.get("growth_pct").is_some());
         }
         if t == 516 {
             let d005 = state
@@ -113,11 +113,7 @@ fn demo_scenario_yields_expected_findings() {
             .iter()
             .find(|e| e.rule == rule)
             .unwrap_or_else(|| panic!("no Opened entry for {code}; timeline: {timeline:?}"));
-        assert_eq!(
-            entry.subject_label.as_ref(),
-            subject_id12,
-            "{code} subject"
-        );
+        assert_eq!(entry.subject_label.as_ref(), subject_id12, "{code} subject");
         let want_severity = match exp["severity"].as_str().expect("severity") {
             "info" => Severity::Info,
             "warn" => Severity::Warn,
@@ -134,9 +130,7 @@ fn demo_scenario_yields_expected_findings() {
         );
         let resolved_by_s = exp["resolved_by_s"].as_u64().expect("resolved_by_s");
         let resolved = timeline.iter().any(|e| {
-            e.rule == rule
-                && e.kind == TimelineKind::Resolved
-                && e.at_ms / 1_000 <= resolved_by_s
+            e.rule == rule && e.kind == TimelineKind::Resolved && e.at_ms / 1_000 <= resolved_by_s
         });
         assert!(resolved, "{code} should resolve by {resolved_by_s}s");
     }

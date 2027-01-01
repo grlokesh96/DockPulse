@@ -113,7 +113,6 @@ fn row_for(id: &ContainerId) -> ContainerRow {
     }
 }
 
-
 fn line(container: &ContainerId, text: &str) -> LogLine {
     LogLine::new(1_000, container.clone(), LogStreamKind::Stdout, text)
 }
@@ -213,12 +212,7 @@ async fn cancel_ends_task_within_250ms() {
     let clock = Arc::new(ManualClock::new());
     let key = stream_key(1);
     manager
-        .apply(
-            &[Effect::StartLogs(key.clone())],
-            &tx,
-            10,
-            clock.clone(),
-        )
+        .apply(&[Effect::StartLogs(key.clone())], &tx, 10, clock.clone())
         .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     let started = Instant::now();
@@ -349,12 +343,7 @@ async fn rapid_switching_leaves_no_running_streams() {
         .collect();
     manager.apply(&effects, &tx, 10, clock.clone()).await;
     manager
-        .apply(
-            &[Effect::StopLogs(stream_key(100))],
-            &tx,
-            10,
-            clock,
-        )
+        .apply(&[Effect::StopLogs(stream_key(100))], &tx, 10, clock)
         .await;
     manager.shutdown().await;
     assert!(manager.current_key().is_none(), "no stream left running");
@@ -365,7 +354,11 @@ async fn rapid_switching_leaves_no_running_streams() {
             ends.push((key.generation, reason));
         }
     }
-    assert_eq!(ends.len(), 100, "every started key ended exactly once: {ends:?}");
+    assert_eq!(
+        ends.len(),
+        100,
+        "every started key ended exactly once: {ends:?}"
+    );
     for generation in 1..100u64 {
         assert!(
             ends.iter()

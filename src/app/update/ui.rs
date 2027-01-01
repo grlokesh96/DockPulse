@@ -150,8 +150,7 @@ pub fn toggle_scrubber(state: &mut AppState) -> Changed {
 
 /// Moves the scrubber draft position (not the playhead).
 pub fn scrub_by(state: &mut AppState, delta_ms: i64) -> Changed {
-    let duration = with_replay(state, |player, _| player.duration_ms())
-        .unwrap_or(0);
+    let duration = with_replay(state, |player, _| player.duration_ms()).unwrap_or(0);
     if let Some(Overlay::Scrubber { pos_ms }) = &mut state.ui.overlay {
         let moved = if delta_ms >= 0 {
             pos_ms.saturating_add(delta_ms as u64)

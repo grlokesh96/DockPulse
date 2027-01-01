@@ -6,8 +6,8 @@
 
 use std::{
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -19,13 +19,13 @@ use dockpulse::{
     },
     clock::{Clock, ManualClock},
     collect::{
-        stats::{sweep, SweepConfig},
         CollectorConfig, EngineCollector,
+        stats::{SweepConfig, sweep},
     },
     engine::stats::PrevSample,
     engine::{
-        mock::MockEngine, ContainerInfo, ContainerStatsRaw, Engine, EngineFuture, LifecycleAction,
-        LifecycleEvent, NetworkCounters,
+        ContainerInfo, ContainerStatsRaw, Engine, EngineFuture, LifecycleAction, LifecycleEvent,
+        NetworkCounters, mock::MockEngine,
     },
 };
 use tokio::sync::mpsc;
@@ -64,17 +64,11 @@ impl Engine for DelayEngine {
         Box::pin(async move { self.inner.list_containers().await })
     }
 
-    fn inspect_container<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerInfo> {
+    fn inspect_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerInfo> {
         Box::pin(async move { self.inner.inspect_container(id).await })
     }
 
-    fn stats_once<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerStatsRaw> {
+    fn stats_once<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerStatsRaw> {
         Box::pin(async move {
             let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_seen.fetch_max(now, Ordering::SeqCst);
@@ -144,7 +138,10 @@ async fn max_in_flight_never_exceeds_limit() {
         .map(|i| ContainerId::new(&format!("{i:012x}")))
         .collect();
     for id in &ids {
-        inner.set_stats(id.clone(), Ok(stats_raw(&id.0, 1_000_000_000, 40_000_000_000)));
+        inner.set_stats(
+            id.clone(),
+            Ok(stats_raw(&id.0, 1_000_000_000, 40_000_000_000)),
+        );
     }
     let engine = DelayEngine::new(inner, Duration::from_millis(40));
     let config = SweepConfig {
@@ -192,7 +189,10 @@ async fn sweep_deadline_abandons_slow_requests() {
         elapsed < Duration::from_millis(500),
         "sweep respected its deadline: {elapsed:?}"
     );
-    assert!(elapsed >= Duration::from_millis(140), "deadline actually waited: {elapsed:?}");
+    assert!(
+        elapsed >= Duration::from_millis(140),
+        "deadline actually waited: {elapsed:?}"
+    );
 }
 
 #[tokio::test]
@@ -224,9 +224,9 @@ async fn collector_poll_sends_health_inventory_then_stats() {
     let inventory = events
         .iter()
         .find_map(|e| match e {
-            AppEvent::EngineInventory { epoch, containers, .. } if *epoch == 1 => {
-                Some(containers.clone())
-            }
+            AppEvent::EngineInventory {
+                epoch, containers, ..
+            } if *epoch == 1 => Some(containers.clone()),
             _ => None,
         })
         .expect("inventory sent");
@@ -240,7 +240,10 @@ async fn collector_poll_sends_health_inventory_then_stats() {
         })
         .expect("stats sent");
     assert_eq!(stats[0].metrics.mem_used, Some(1_000_000_000));
-    assert_eq!(stats[0].metrics.cpu_pct, None, "first sample has no baseline");
+    assert_eq!(
+        stats[0].metrics.cpu_pct, None,
+        "first sample has no baseline"
+    );
 
     // Second cycle: +250ms CPU over +1s system on 8 cores -> 200%.
     clock.advance(1_000);
@@ -282,11 +285,17 @@ async fn reconnect_bumps_epoch_once_and_resets_baselines() {
     drain(&mut rx);
 
     // Three consecutive connection failures: Degraded, Degraded, Disconnected.
-    engine.fail_next_calls(3, dockpulse::engine::EngineError::Unavailable("down".into()));
+    engine.fail_next_calls(
+        3,
+        dockpulse::engine::EngineError::Unavailable("down".into()),
+    );
     for _ in 0..3 {
         collector.poll_once(&engine, &tx).await;
     }
-    assert!(!collector.is_connected(), "third failure drops the connection");
+    assert!(
+        !collector.is_connected(),
+        "third failure drops the connection"
+    );
 
     // Recovery: exactly one epoch bump, baselines cleared (cpu None again).
     collector.poll_once(&engine, &tx).await;
@@ -336,7 +345,11 @@ async fn died_event_flags_inspect_on_next_poll() {
 
     collector.poll_once(&engine, &tx).await;
     drain(&mut rx);
-    assert_eq!(engine.calls("inspect_container"), 1, "new container inspected");
+    assert_eq!(
+        engine.calls("inspect_container"),
+        1,
+        "new container inspected"
+    );
 
     let mut exited = running(ID_A, "web");
     exited.state = ContainerState::Exited;
@@ -406,7 +419,9 @@ async fn vanished_stats_target_flags_inspect_and_skips_update() {
     collector.poll_once(&engine, &tx).await;
     let events = drain(&mut rx);
     assert!(
-        !events.iter().any(|e| matches!(e, AppEvent::EngineStats { .. })),
+        !events
+            .iter()
+            .any(|e| matches!(e, AppEvent::EngineStats { .. })),
         "no stats update for a vanished target: {events:?}"
     );
     assert_eq!(

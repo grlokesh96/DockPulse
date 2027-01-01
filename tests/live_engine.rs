@@ -8,10 +8,9 @@
 #[ignore = "requires a running Docker-compatible engine"]
 async fn live_engine_ping_and_list() {
     let endpoint = dockpulse::engine::endpoint::resolve(None).expect("endpoint resolves");
-    let engine =
-        dockpulse::engine::docker::connect(&endpoint)
-            .await
-            .expect("connects to the engine");
+    let engine = dockpulse::engine::docker::connect(&endpoint)
+        .await
+        .expect("connects to the engine");
     let info = engine.ping().await.expect("ping/version succeeds");
     assert!(
         info.api_version.is_some() || info.server_version.is_some(),

@@ -7,12 +7,11 @@
 use dockpulse::{
     app::state::{ContainerId, ContainerState, Health},
     engine::{
-        dto,
+        LifecycleAction, dto,
         stats::{derive, next_prev},
-        LifecycleAction,
     },
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const ID_A: &str = "5b1e0c3a9d21abababababababababababababababababababababababababab";
 const ID_B: &str = "c3a9d21aabbccdd0cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
@@ -33,7 +32,11 @@ fn list_fixture_maps_both_containers() {
     assert_eq!(web.name.as_ref(), "webapp", "leading slash stripped");
     assert_eq!(web.image.as_ref(), "nginx:1.27");
     assert_eq!(web.state, ContainerState::Running);
-    assert_eq!(web.health, Health::Healthy, "from the (healthy) status hint");
+    assert_eq!(
+        web.health,
+        Health::Healthy,
+        "from the (healthy) status hint"
+    );
     assert_eq!(web.created_at_ms, Some(1_767_225_600_000));
     assert_eq!(web.ports, vec!["8080->80/tcp", "443/tcp"]);
     assert_eq!(web.compose_project.as_deref(), Some("dockpulse-dev"));
@@ -68,10 +71,16 @@ fn inspect_running_fixture_maps_lifecycle() {
     assert_eq!(info.state, ContainerState::Running);
     assert_eq!(info.health, Health::Healthy);
     assert_eq!(info.started_at_ms, Some(1_767_225_605_000));
-    assert_eq!(info.finished_at_ms, None, "zero time is unreported, not year 1");
+    assert_eq!(
+        info.finished_at_ms, None,
+        "zero time is unreported, not year 1"
+    );
     assert_eq!(info.created_at_ms, Some(1_767_225_600_000));
     assert_eq!(info.restart_count, 1);
-    assert_eq!(info.exit_code, None, "running containers report ExitCode 0/none");
+    assert_eq!(
+        info.exit_code, None,
+        "running containers report ExitCode 0/none"
+    );
     assert_eq!(info.mem_limit, None, "Memory 0 means unlimited");
     assert!(!info.oom_killed);
 }
@@ -84,7 +93,11 @@ fn inspect_exited_fixture_maps_exit_oom_and_limit() {
     assert_eq!(info.exit_code, Some(137));
     assert!(info.oom_killed);
     assert_eq!(info.restart_count, 4);
-    assert_eq!(info.health, Health::Unavailable, "no Health object reported");
+    assert_eq!(
+        info.health,
+        Health::Unavailable,
+        "no Health object reported"
+    );
     assert_eq!(info.finished_at_ms, Some(1_767_232_800_000));
     assert_eq!(info.mem_limit, Some(536_870_912));
 }
@@ -130,7 +143,10 @@ fn stats_v2_fixture_uses_inactive_file_and_unlimited_sentinel() {
     let raw = dto::stats_from_response(&v, &id);
     assert_eq!(raw.mem_cache, Some(300_000_000), "cgroup v2 inactive_file");
     assert_eq!(raw.mem_limit_raw, Some(9_223_372_036_854_771_712));
-    assert_eq!(raw.blk_read_bytes, None, "null blkio arrays stay unavailable");
+    assert_eq!(
+        raw.blk_read_bytes, None,
+        "null blkio arrays stay unavailable"
+    );
 
     let metrics = derive(&raw, None, 0, 1_000, None);
     assert_eq!(metrics.mem_used, Some(500_000_000));

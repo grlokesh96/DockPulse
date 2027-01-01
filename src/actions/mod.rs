@@ -26,7 +26,7 @@ use std::{fmt, time::Duration};
 use crate::{
     app::state::{ContainerId, ContainerRow, ContainerState},
     clock::TickMs,
-    engine::{short_id, Engine, EngineError},
+    engine::{Engine, EngineError, short_id},
 };
 
 /// How long a confirmation stays valid, in app-clock milliseconds.
@@ -117,7 +117,10 @@ impl ActionRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionError {
     /// The operation is not valid for the container's state.
-    InvalidTransition { kind: ActionKind, state: ContainerState },
+    InvalidTransition {
+        kind: ActionKind,
+        state: ContainerState,
+    },
     /// The container that exists now is not the container that was
     /// confirmed (different id, or its state moved since the dialog).
     IdentityChanged { reason: String },

@@ -28,9 +28,11 @@ use std::sync::Arc;
 use crate::app::state::ContainerId;
 
 use super::{
-    docker::{docker_from_client, connect_client, DockerEngine},
-    dto, endpoint::Endpoint, ContainerInfo, ContainerStatsRaw, Engine, EngineError,
-    EngineFuture, EngineInfo, LifecycleEvent,
+    ContainerInfo, ContainerStatsRaw, Engine, EngineError, EngineFuture, EngineInfo,
+    LifecycleEvent,
+    docker::{DockerEngine, connect_client, docker_from_client},
+    dto,
+    endpoint::Endpoint,
 };
 
 /// Connects to a Podman compat endpoint. `negotiate_version` against
@@ -77,17 +79,11 @@ impl Engine for PodmanEngine {
         })
     }
 
-    fn inspect_container<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerInfo> {
+    fn inspect_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerInfo> {
         self.inner.inspect_container(id)
     }
 
-    fn stats_once<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerStatsRaw> {
+    fn stats_once<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerStatsRaw> {
         self.inner.stats_once(id)
     }
 
@@ -122,10 +118,10 @@ impl Engine for PodmanEngine {
 /// shared Docker mapping applies. Used by tests and by any future
 /// libpod-path listing so the normalization has exactly one home.
 pub fn container_from_podman_value(v: &serde_json::Value) -> Option<ContainerInfo> {
-    if let Some(info) = dto::container_from_list(v) {
-        if info.state != super::ContainerState::Unknown || v.get("State").is_some() {
-            return Some(info);
-        }
+    if let Some(info) = dto::container_from_list(v)
+        && (info.state != super::ContainerState::Unknown || v.get("State").is_some())
+    {
+        return Some(info);
     }
     dto::container_from_libpod_list(v)
 }
