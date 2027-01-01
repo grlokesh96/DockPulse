@@ -1,0 +1,25 @@
+# DockPulse bench baselines — sandbox measurements, see PERFORMANCE-RESULTS.md
+# env: Linux 6.1.158+ x86_64 #1 SMP PREEMPT_DYNAMIC Mon May 11 18:48:24 UTC 2026 | 2 vCPU | rustc rustc 1.99.1 (58cf8f9c3 2026-10-13) | profile=[profile.release] panic = "unwind" strip = true 
+# date: 2027-01-01
+BENCH diag_eval_only_d001 median_ns=63426 p95_ns=80864 n=100 unit=ns_per_eval
+BENCH diag_eval_only_d003 median_ns=67719 p95_ns=140978 n=100 unit=ns_per_eval
+BENCH diag_eval_only_d004 median_ns=70614 p95_ns=91502 n=100 unit=ns_per_eval
+BENCH diag_eval_only_d006 median_ns=70920 p95_ns=73833 n=100 unit=ns_per_eval
+BENCH diag_eval_only_d007 median_ns=62591 p95_ns=90085 n=100 unit=ns_per_eval
+BENCH diag_eval_only_d008 median_ns=68571 p95_ns=93962 n=100 unit=ns_per_eval
+BENCH diag_eval_buffered2 median_ns=236629 p95_ns=274522 n=100 unit=ns_per_eval
+BENCH diag_eval_window60 median_ns=370553 p95_ns=721585 n=100 unit=ns_per_eval
+BENCH diag_eval_nosamples median_ns=146940 p95_ns=215149 n=100 unit=ns_per_eval
+BENCH log_sanitize_clean median_ns_per_kib=6943 mib_s=140.6 n=74 unit=ns_per_kib
+BENCH log_sanitize_ansi_heavy median_ns_per_kib=3401 mib_s=287.1 n=530 unit=ns_per_kib
+BENCH log_sanitize_truncated_4kib median_ns_per_kib=3054 mib_s=319.7 n=4096 unit=ns_per_kib
+BENCH record_serialize_container_stat median_ns=1429 p95_ns=1533 n=100 unit=ns_per_event
+BENCH record_serialize_lifecycle median_ns=720 p95_ns=839 n=100 unit=ns_per_event
+BENCH render_frame_w3_120x30 median_ns=300977 p95_ns=477684 n=30 unit=ns_per_frame
+BENCH render_frame_w3_160x50 median_ns=459845 p95_ns=499376 n=30 unit=ns_per_frame
+BENCH render_frame_w0_120x30 median_ns=129032 p95_ns=157467 n=30 unit=ns_per_frame
+BENCH replay_read median_ns=1449 p95_ns=1449 n=200000 unit=ns_per_event events_per_s=689903 file_bytes=33778018
+BENCH replay_seek median_ns=11770 p95_ns=13949 n=200 unit=ns_per_seek
+BENCH ring_push median_ns=2 p95_ns=3 n=60 unit=ns_per_push
+BENCH ring_push median_ns=3 p95_ns=4 n=600 unit=ns_per_push
+BENCH stats_derive median_ns=48 p95_ns=66 n=1000 unit=ns_per_container

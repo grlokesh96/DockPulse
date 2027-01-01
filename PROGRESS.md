@@ -723,6 +723,52 @@ Demo/replay/check/report cannot execute — gated in the reducer
   binaries remain unavailable in the sandbox (`cargo check
   --all-targets` clean, zero warnings).
 
+## Phase 09 — Performance, memory and reliability
+
+- Measured first (`docs/planning/PERFORMANCE-RESULTS.md`): std-only
+  bench harness under `benches/` (Criterion unavailable offline),
+  scale/soak/input probes in `examples/perf_scale.rs`, runners in
+  `scripts/` (`bench.sh` with committed baselines + >10 % gate,
+  `size.sh`, `soak.sh`, `bench_scale.sh`), and an opt-in
+  `--print-startup-timing` stderr trace (process → terminal →
+  engine-ready → first frame). All numbers sandbox-labelled; no
+  daemon in the sandbox, so engine-connected legs are mock/fixture
+  measured and say so.
+- Headline (sandbox): binary 4.41 MiB after profile decision;
+  startup-to-first-frame median 2 ms; idle 0.22–0.33 % core at
+  ~6–6.7 MiB RSS; 100-container sweep 0.14 ms @ 1 s achieved
+  cadence, tick_lag p99 ~1 ms; input p95 0.023 ms (channel→draw);
+  replay ~690 k events/s, seek p95 ~14 ms.
+- Profile matrix (ADR-0011): adopted `codegen-units = 1` (−16 %
+  size at parity, 3× repeated medians); rejected `opt-level="s"`
+  (render +58 %, replay +39 %); thin LTO neutral (−3 KiB, not
+  adopted). `panic="unwind"` unchanged; terminal-restoration tests
+  re-run green.
+- Bottleneck fixed: diagnostics tracker-cap (512) sits below the
+  ~600 trackers 100 containers create, so every evaluation paid
+  O(n·victims) eviction churn (~465 µs of a 586 µs eval) and ~88
+  trackers lost history per cycle. `enforce_cap` is now single-pass
+  (diag_eval buffered-2 586 → ~221 µs, window-60 3 210 →
+  ~353 µs, both < 500 µs gate); `ingest_container` resolves each
+  rule's tracker once per container. The cap *sizing* question is
+  documented for an owner decision, not silently changed.
+- Runtime decisions recorded with evidence: `current_thread` kept
+  (tick_lag trigger nowhere near firing); sysinfo sampling inline
+  kept (p95 0.21 ms « 40 ms thread threshold). Dependency audit is
+  source-level (no unused direct deps to trim).
+- Soak (2 h @ 100 mock containers): see PERFORMANCE-RESULTS §6 for
+  the trace and certification status — a shortened soak is not
+  reported as complete. 10 000-frame render RSS shows a constant
+  ~140 KiB allocator step (no slope out to 200 000 frames); the
+  literal <1 % criterion is flagged for re-budgeting, not waived.
+- Tests: full suite **511 passed, 0 failed, 1 ignored** (identical
+  to Phase 08); shutdown/backpressure/dropped-counter behaviour
+  pinned by existing app/terminal/record/replay tests (§8 of the
+  results doc). fmt/clippy/audit/deny remain unavailable.
+- Remaining gaps: live-daemon startup leg + soak on target hardware,
+  `layout_select` micro-bench, full 2 h soak certification if the
+  sandbox trace ends early (exact elapsed recorded in results §6).
+
 ---
 
 ## Phase status board
@@ -738,7 +784,7 @@ Demo/replay/check/report cannot execute — gated in the reducer
 | 06 Record/replay | **implemented** | 401 tests, schema `/1` frozen, 4.83 MiB binary; R-1…R-15 pinned by `tests/record_replay.rs` + `tests/replay_offline.rs`; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 07 Automation | **implemented** | 462 tests, 5.11 MiB binary; exit-code matrix + golden JSON + CSV escaping pinned by `tests/cli_check.rs` + `tests/cli_report.rs`; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 08 Podman + actions | **implemented** | 511 tests, 5.25 MiB binary; Podman adapter + guarded actions pinned by `tests/podman_engine.rs` + `tests/actions_guard.rs`; live Podman matrix unverified (no daemon in sandbox); fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
-| 09 Performance | planned | depends on 02–07 |
+| 09 Performance | **implemented** | 511 tests, 4.41 MiB binary; sandbox-measured budgets + profile decision + diag cap-churn fix (`docs/planning/PERFORMANCE-RESULTS.md`); 2 h soak trace + live-daemon legs pending per results §6/§10; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 10 Release | planned | depends on all |
 
 ## Verified capability matrix (repository-level)
@@ -750,8 +796,8 @@ Demo/replay/check/report cannot execute — gated in the reducer
 | Non-TTY guard → exit 2 with guidance | verified |
 | Terminal restore: normal, error, Ctrl+C, SIGINT, panic | verified (Linux x86_64) |
 | Reverse cleanup after partial failure | verified (fake terminal) |
-| Release profile `panic=unwind`, `strip=true` | verified |
-| Binary size < 10 MiB | measured 5.25 MiB (Phase 08) |
+| Release profile `panic=unwind`, `strip=true`, `codegen-units=1` | verified |
+| Binary size < 10 MiB | measured 4.41 MiB (Phase 09) |
 | Interactive dashboard, keymap, themes, ASCII, layout classes | verified (tests + pty smoke) |
 | Offline deterministic demo (replay) | verified (tests) |
 | Host metrics (CPU/mem/swap/disk/network) | verified (Linux x86_64 container; mocked-source tests for gaps/caps/resets) |
@@ -760,7 +806,7 @@ Demo/replay/check/report cannot execute — gated in the reducer
 | Configuration (TOML/env precedence) | verified (tests + non-TTY exit-2 smokes) |
 | Diagnostics (D001–D010, panel/timeline/row glyphs) | verified (Linux x86_64; engine/reducer/UI tests + golden demo scenario + PTY smokes; live-daemon findings unverified — no socket in sandbox) |
 | Windows 11 / macOS behaviour | unverified |
-| RSS, idle CPU, startup, input latency | unmeasured |
+| RSS, idle CPU, startup, input latency | measured in sandbox (Phase 09): idle ~6–6.7 MiB @ 0.22–0.33 % core; startup 2 ms to first frame (engine leg unmeasured, no daemon); input p95 0.023 ms channel→draw; see PERFORMANCE-RESULTS.md |
 
 ## Next actions (require explicit instruction)
 

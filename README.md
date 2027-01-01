@@ -288,9 +288,19 @@ See [PROGRESS.md](PROGRESS.md) for the current verification status and
 [ADR 0001](docs/adr/0001-phase-00-cli-terminal.md) for dependency and terminal
 lifecycle decisions.
 
+## Performance (Phase 09, sandbox-measured)
+
+Release binary 4.41 MiB; idle RSS ~6 MiB at ~0.3 % of one core;
+100-container stats sweep ~0.14 ms against the 1 s cadence with
+reducer `tick_lag` p99 ≈ 1 ms; replay streams ~690 k events/s.
+These are sandbox numbers (no daemon; see
+[PERFORMANCE-RESULTS.md](docs/planning/PERFORMANCE-RESULTS.md) for
+methodology, baselines in `benches/baselines/`, and what remains
+unverified live) — not product claims.
+
 ## Current scope
 
-Phases 00–08: terminal lifecycle, the interactive dashboard with the offline
+Phases 00–09: terminal lifecycle, the interactive dashboard with the offline
 demo, real host resource monitoring, read-only Docker/Podman engine
 monitoring, secure bounded container logs, the TOML+env configuration
 system, evidence-based diagnostics (D001–D010), incident recording/replay,
@@ -301,7 +311,7 @@ fabricated zeros. By default no workload mutations are performed.
 ## Documentation
 
 The architecture and phase-by-phase implementation plan are complete; phases
-00–08 are implemented (see `PROGRESS.md` for what is verified per platform).
+00–09 are implemented (see `PROGRESS.md` for what is verified per platform).
 
 | Start here | Contents |
 |------------|----------|

@@ -779,31 +779,75 @@ impl DiagEngine {
         let mut healthy_running_seen = false;
         let mut first_exit: Option<&ContainerSample> = None;
 
+        // Flags pass (no tracker access): healthy-running recovery and
+        // the first sample-observed exit, exactly as the old interleaved
+        // loop computed them (stale samples skipped).
         for sample in &feed.samples {
             if sample.stale {
                 continue;
             }
-            if cfg.rule_enabled("D001") {
+            if sample.running && sample.health == HealthObs::Healthy {
+                healthy_running_seen = true;
+            }
+            if sample.exited && sample.exit_code.is_some() && first_exit.is_none() {
+                first_exit = Some(sample);
+            }
+        }
+
+        // Per-rule ingestion, rule-outer/sample-inner: each rule's
+        // tracker is resolved once per container instead of once per
+        // sample (Phase 09 bench: diag_eval). Rules touch disjoint
+        // trackers, so the reordering is semantics-preserving.
+        if cfg.rule_enabled("D001") {
+            let mut touched = false;
+            let mut tr = None;
+            for sample in &feed.samples {
+                if sample.stale {
+                    continue;
+                }
                 if let Some(cpu) = sample.cpu_pct {
-                    let tr = self.tracker(RuleId::D001, subject.clone(), now);
+                    if !touched {
+                        tr = Some(self.tracker(RuleId::D001, subject.clone(), now));
+                        touched = true;
+                    }
+                    let tr = tr.as_mut().expect("tracker resolved above");
                     push_sample(tr, sample.at_ms, f64::from(cpu));
                     tr.last_cpu_pct = Some(cpu);
                 }
             }
-            if cfg.rule_enabled("D003") {
+            let _ = tr;
+        }
+        if cfg.rule_enabled("D003") {
+            let mut tr = None;
+            for sample in &feed.samples {
+                if sample.stale {
+                    continue;
+                }
                 if let (Some(pct), Some(limit)) = (sample.mem_pct, sample.mem_limit) {
                     if limit > 0 {
-                        let tr = self.tracker(RuleId::D003, subject.clone(), now);
+                        if tr.is_none() {
+                            tr = Some(self.tracker(RuleId::D003, subject.clone(), now));
+                        }
+                        let tr = tr.as_mut().expect("tracker resolved above");
                         push_sample(tr, sample.at_ms, f64::from(pct));
                         tr.last_mem_pct = Some(pct);
                         tr.last_mem_used = sample.mem_used;
                     }
                 }
             }
-            if cfg.rule_enabled("D004") {
+        }
+        if cfg.rule_enabled("D004") {
+            let mut tr = None;
+            for sample in &feed.samples {
+                if sample.stale {
+                    continue;
+                }
                 if let (Some(used), Some(limit)) = (sample.mem_used, sample.mem_limit) {
                     if limit > 0 {
-                        let tr = self.tracker(RuleId::D004, subject.clone(), now);
+                        if tr.is_none() {
+                            tr = Some(self.tracker(RuleId::D004, subject.clone(), now));
+                        }
+                        let tr = tr.as_mut().expect("tracker resolved above");
                         push_sample(tr, sample.at_ms, used as f64);
                         tr.peak_mem = tr.peak_mem.max(used as f64);
                         tr.last_mem_used = Some(used);
@@ -811,12 +855,31 @@ impl DiagEngine {
                     }
                 }
             }
-            if cfg.rule_enabled("D006") {
-                let tr = self.tracker(RuleId::D006, subject.clone(), now);
+        }
+        if cfg.rule_enabled("D006") {
+            let mut tr = None;
+            for sample in &feed.samples {
+                if sample.stale {
+                    continue;
+                }
+                if tr.is_none() {
+                    tr = Some(self.tracker(RuleId::D006, subject.clone(), now));
+                }
+                // SAFETY of unwrap: tr was just created above when None.
+                let tr = tr.as_mut().expect("tracker resolved above");
                 ingest_restart_count(tr, sample);
             }
-            if cfg.rule_enabled("D007") {
-                let tr = self.tracker(RuleId::D007, subject.clone(), now);
+        }
+        if cfg.rule_enabled("D007") {
+            let mut tr = None;
+            for sample in &feed.samples {
+                if sample.stale {
+                    continue;
+                }
+                if tr.is_none() {
+                    tr = Some(self.tracker(RuleId::D007, subject.clone(), now));
+                }
+                let tr = tr.as_mut().expect("tracker resolved above");
                 match sample.health {
                     HealthObs::Healthy => {
                         tr.healthy_streak += 1;
@@ -833,21 +896,40 @@ impl DiagEngine {
                     HealthObs::Unknown => {}
                 }
             }
-            if cfg.rule_enabled("D010") {
+        }
+        if cfg.rule_enabled("D010") {
+            let mut tr = None;
+            for sample in &feed.samples {
+                if sample.stale {
+                    continue;
+                }
                 if let (Some(cpu), Some(mem)) = (sample.cpu_pct, sample.mem_pct) {
-                    let tr = self.tracker(RuleId::D010, subject.clone(), now);
+                    if tr.is_none() {
+                        tr = Some(self.tracker(RuleId::D010, subject.clone(), now));
+                    }
+                    let tr = tr.as_mut().expect("tracker resolved above");
                     push_both(tr, sample.at_ms, f64::from(cpu), f64::from(mem));
                     tr.last_cpu_pct = Some(cpu);
                     tr.last_mem_pct = Some(mem);
                 }
             }
-            if sample.running && sample.health == HealthObs::Healthy {
-                healthy_running_seen = true;
-            }
-            // D008 recovery clock: consecutive fresh running samples.
-            if cfg.rule_enabled("D008") {
-                let tr = self.trackers.entry((RuleId::D008, subject.clone())).or_insert_with(|| Tracker::new(now));
-        tr.last_seen_ms = tr.last_seen_ms.max(now);
+        }
+        // D008 recovery clock: consecutive fresh running samples.
+        if cfg.rule_enabled("D008") {
+            let mut tr = None;
+            for sample in &feed.samples {
+                if sample.stale {
+                    continue;
+                }
+                if tr.is_none() {
+                    tr = Some(
+                        self.trackers
+                            .entry((RuleId::D008, subject.clone()))
+                            .or_insert_with(|| Tracker::new(now)),
+                    );
+                }
+                let tr = tr.as_mut().expect("tracker resolved above");
+                tr.last_seen_ms = tr.last_seen_ms.max(now);
                 if sample.running {
                     if tr.running_since.is_none() {
                         tr.running_since = Some(sample.at_ms);
@@ -855,9 +937,6 @@ impl DiagEngine {
                 } else if sample.exited {
                     tr.running_since = None;
                 }
-            }
-            if sample.exited && sample.exit_code.is_some() && first_exit.is_none() {
-                first_exit = Some(sample);
             }
         }
 
@@ -1401,21 +1480,28 @@ impl DiagEngine {
 
     fn enforce_cap(&mut self, cfg: &DiagConfig, now: u64, out: &mut Vec<FindingDelta>) {
         let cap = cfg.trackers_max.max(1);
-        while self.trackers.len() > cap {
-            // Prefer inactive (no open finding) trackers; least recently
-            // seen first. Open findings are only evicted when every
-            // tracker is open, and then they resolve loudly.
-            let victim = self
-                .trackers
-                .iter()
-                .min_by_key(|(_, t)| (t.open.is_some(), t.last_seen_ms))
-                .map(|(k, _)| k.clone());
-            let Some((rule, subject)) = victim else {
-                break;
-            };
+        if self.trackers.len() <= cap {
+            return;
+        }
+        // Prefer inactive (no open finding) trackers; least recently
+        // seen first. Open findings are only evicted when every
+        // tracker is open, and then they resolve loudly.
+        //
+        // Single pass: sort victim candidates once by the same key the
+        // old repeated-min scan used, then evict the excess. At the
+        // documented 100-container workload the tracker count exceeds
+        // the default cap, so this runs on every evaluation; the old
+        // O(n) scan per victim made that quadratic (Phase 09 diag_eval
+        // bench: ~0.5 ms/eval of pure eviction churn).
+        let excess = self.trackers.len() - cap;
+        let mut candidates: Vec<(RuleId, Subject)> = self.trackers.keys().cloned().collect();
+        candidates.sort_by_key(|key| {
+            let t = &self.trackers[key];
+            (t.open.is_some(), t.last_seen_ms)
+        });
+        for (rule, subject) in candidates.into_iter().take(excess) {
             if let Some(tr) = self.trackers.get_mut(&(rule, subject.clone())) {
                 if tr.open.is_some() {
-                    // Clone fields needed after removal.
                     let cooldown = cooldown_ms(rule);
                     resolve_finding(&mut self.timeline, cfg, tr, rule, &subject, now, cooldown, out);
                 }

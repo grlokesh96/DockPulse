@@ -65,6 +65,62 @@ pub const TICK_INTERVAL: Duration = Duration::from_millis(100);
 pub const INPUT_QUEUE: usize = 256;
 const INPUT_POLL: Duration = Duration::from_millis(100);
 
+/// Startup-timing marks for `--print-startup-timing` (stderr only,
+/// PERFORMANCE-BUDGET §3). Set once from `main`; read at first frame.
+static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static TERMINAL_READY: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static ENGINE_READY: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static FIRST_FRAME: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static STARTUP_TIMING_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records process start (called first thing in `main`).
+pub fn note_process_start() {
+    let _ = PROCESS_START.set(std::time::Instant::now());
+}
+
+/// Enables/disables the stderr startup-timing lines.
+pub fn set_startup_timing(on: bool) {
+    STARTUP_TIMING_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn note_terminal_ready() {
+    let _ = TERMINAL_READY.set(std::time::Instant::now());
+}
+
+fn note_engine_ready(event: &AppEvent) {
+    if matches!(event, AppEvent::EngineInventory { .. }) {
+        let _ = ENGINE_READY.set(std::time::Instant::now());
+    }
+}
+
+static STARTUP_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called after each successful draw; the first one prints the
+/// breakdown (when enabled) and consumes the one-shot marks.
+fn note_first_frame() {
+    let _ = FIRST_FRAME.set(std::time::Instant::now());
+    if STARTUP_PRINTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if !STARTUP_TIMING_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Some(start) = PROCESS_START.get() else {
+        return;
+    };
+    let ms = |mark: Option<&std::time::Instant>| -> String {
+        mark.map_or_else(|| "-".to_owned(), |t| t.duration_since(*start).as_millis().to_string())
+    };
+    eprintln!(
+        "startup_timing total_ms={} terminal_ms={} engine_ready_ms={}",
+        FIRST_FRAME
+            .get()
+            .map_or(0, |t| t.duration_since(*start).as_millis()),
+        ms(TERMINAL_READY.get()),
+        ms(ENGINE_READY.get())
+    );
+}
+
 pub fn run(settings: Settings) -> Result<(), AppError> {
     // Panic output is held until the terminal guard has restored the screen.
     let previous_hook = panic::take_hook();
@@ -178,6 +234,7 @@ fn run_ui(
         Ok(t) => t,
         Err(e) => return (Err(e), None),
     };
+    note_terminal_ready();
 
     let (tx, mut rx) = mpsc::channel(INPUT_QUEUE);
     let stop_input = Arc::new(AtomicBool::new(false));
@@ -300,7 +357,7 @@ fn run_ui(
             |state| {
                 terminal
                     .draw(|frame| ui::render(frame, state))
-                    .map(|_| ())
+                    .map(|_| note_first_frame())
                     .map_err(AppError::from)
                     .map_err(|error| error.context("could not draw terminal UI"))
             },
@@ -456,10 +513,14 @@ where
             received = engine_rx.recv(), if engine_open => {
                 match received {
                     Some(event) => {
+                        note_engine_ready(&event);
                         apply_changed(state, event, &mut dirty, &mut pending_effects);
                         for _ in 1..DRAIN_LIMIT {
                             match engine_rx.try_recv() {
-                                Ok(event) => apply_changed(state, event, &mut dirty, &mut pending_effects),
+                                Ok(event) => {
+                                    note_engine_ready(&event);
+                                    apply_changed(state, event, &mut dirty, &mut pending_effects);
+                                }
                                 Err(mpsc::error::TryRecvError::Empty) => break,
                                 Err(mpsc::error::TryRecvError::Disconnected) => {
                                     engine_open = false;
