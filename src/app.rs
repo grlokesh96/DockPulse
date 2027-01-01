@@ -29,6 +29,8 @@ use tokio::{
 use crate::{
     cli::{Mode, Settings},
     clock::{Clock, RealClock},
+    collect::{ENGINE_QUEUE, run_engine_collector, CollectorConfig},
+    engine::endpoint,
     error::AppError,
     metrics::{
         collector::{HOST_QUEUE, run_host_collector},
@@ -90,6 +92,9 @@ fn run_inner(settings: Settings) -> Result<(), AppError> {
 }
 
 fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
+    let mode = settings.mode;
+    let docker_host = settings.docker_host.clone();
+    let refresh_ms = settings.refresh_ms;
     let mut state = AppState::new(settings);
     update::rebuild_from_replay_if_demo(&mut state);
 
@@ -112,13 +117,15 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
     let clock = Arc::new(RealClock::new());
     let (host_tx, host_rx) = mpsc::channel(HOST_QUEUE);
     let mut host_tx = Some(host_tx);
+    let (engine_tx, engine_rx) = mpsc::channel(ENGINE_QUEUE);
+    let mut engine_tx = Some(engine_tx);
     let cancel = Arc::new(AtomicBool::new(false));
     let result = runtime.block_on(async {
         // Monitor mode collects real host metrics on a background task
         // (refreshes run in the blocking pool). Demo mode is scripted
         // replay and must not touch the real machine, so it gets no
         // collector; its channel simply never receives.
-        let collector = (settings.mode == Mode::Monitor).then(|| {
+        let collector = (mode == Mode::Monitor).then(|| {
             let cancel = Arc::clone(&cancel);
             let clock: Arc<dyn Clock> = clock.clone();
             let host_tx = host_tx.take().expect("host sender present once");
@@ -131,7 +138,7 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
                 };
                 run_host_collector(
                     source,
-                    Duration::from_millis(settings.refresh_ms),
+                    Duration::from_millis(refresh_ms),
                     clock,
                     host_tx,
                     cancel,
@@ -139,14 +146,50 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
                 .await;
             })
         });
-        if settings.mode != Mode::Monitor {
+        if mode != Mode::Monitor {
             drop(host_tx.take());
+        }
+
+        // Monitor mode also polls the container engine on a background task.
+        // Endpoint resolution happens here; the collector owns connect
+        // retries and backoff from then on.
+        let engine_collector = (mode == Mode::Monitor).then(|| {
+            let cancel = Arc::clone(&cancel);
+            let clock: Arc<dyn Clock> = clock.clone();
+            let engine_tx = engine_tx.take().expect("engine sender present once");
+            let resolved = endpoint::resolve(docker_host.as_deref());
+            let interval = Duration::from_millis(refresh_ms.max(250));
+            tokio::spawn(async move {
+                let host_mem_total = tokio::task::spawn_blocking(|| {
+                    let Ok(mut system) = sysinfo::System::new() else {
+                        return None;
+                    };
+                    system.refresh_memory();
+                    let total = system.total_memory();
+                    (total > 0).then_some(total)
+                })
+                .await
+                .ok()
+                .flatten();
+                run_engine_collector(
+                    resolved,
+                    CollectorConfig::new(interval, host_mem_total),
+                    clock,
+                    engine_tx,
+                    cancel,
+                )
+                .await;
+            })
+        });
+        if mode != Mode::Monitor {
+            drop(engine_tx.take());
         }
 
         let loop_result = run_loop(
             &mut state,
             &mut rx,
             host_rx,
+            engine_rx,
             &*clock,
             &interrupt.flag(),
             |state| {
@@ -162,6 +205,10 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
         cancel.store(true, Ordering::Relaxed);
         if let Some(collector) = collector {
             let _ = tokio::time::timeout(Duration::from_millis(250), collector).await;
+        }
+        if let Some(engine_collector) = engine_collector {
+            let _ =
+                tokio::time::timeout(Duration::from_millis(250), engine_collector).await;
         }
         loop_result
     });
@@ -181,6 +228,7 @@ pub async fn run_loop<D>(
     state: &mut AppState,
     rx: &mut mpsc::Receiver<AppEvent>,
     mut host_rx: mpsc::Receiver<AppEvent>,
+    mut engine_rx: mpsc::Receiver<AppEvent>,
     clock: &dyn Clock,
     interrupt: &AtomicBool,
     mut draw: D,
@@ -196,6 +244,7 @@ where
     // A closed host channel (collector finished) must not quit the session:
     // the dashboard stays up with stale/empty host values.
     let mut host_open = true;
+    let mut engine_open = true;
 
     loop {
         if state.quit {
@@ -236,6 +285,26 @@ where
                     }
                     None => {
                         host_open = false;
+                    }
+                }
+            }
+            received = engine_rx.recv(), if engine_open => {
+                match received {
+                    Some(event) => {
+                        dirty |= update::update(state, event).redraw;
+                        for _ in 1..DRAIN_LIMIT {
+                            match engine_rx.try_recv() {
+                                Ok(event) => dirty |= update::update(state, event).redraw,
+                                Err(mpsc::error::TryRecvError::Empty) => break,
+                                Err(mpsc::error::TryRecvError::Disconnected) => {
+                                    engine_open = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        engine_open = false;
                     }
                 }
             }

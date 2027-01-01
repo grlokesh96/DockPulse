@@ -26,6 +26,7 @@ fn settings(mode: Mode) -> Settings {
         ascii: false,
         alt_screen: true,
         refresh_ms: 1_000,
+        docker_host: None,
     }
 }
 
@@ -277,6 +278,7 @@ async fn loop_exits_on_shutdown_and_draws_the_first_frame() {
         &mut state,
         &mut rx,
         mpsc::channel(1).1,
+        mpsc::channel(1).1,
         &clock,
         &interrupt,
         |_| {
@@ -311,6 +313,7 @@ async fn loop_drains_input_then_draws_once() {
         &mut state,
         &mut rx,
         mpsc::channel(1).1,
+        mpsc::channel(1).1,
         &clock,
         &interrupt,
         |_| {
@@ -338,6 +341,7 @@ async fn interrupt_flag_stops_the_loop_on_the_next_tick() {
         &mut state,
         &mut rx,
         mpsc::channel(1).1,
+        mpsc::channel(1).1,
         &clock,
         &interrupt,
         |_| Ok(()),
@@ -358,6 +362,7 @@ async fn closed_input_channel_ends_the_session() {
     run_loop(
         &mut state,
         &mut rx,
+        mpsc::channel(1).1,
         mpsc::channel(1).1,
         &clock,
         &interrupt,

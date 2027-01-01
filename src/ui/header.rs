@@ -6,22 +6,46 @@ use ratatui::{
 };
 
 use super::{format, theme::Theme};
-use crate::app::state::{AppState, EngineStatus};
+use crate::{
+    app::state::{AppState, EngineStatus},
+    cli::Mode,
+    engine::ConnectionState,
+};
 
 pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme) {
     if !super::non_empty(area) {
         return;
     }
-    let engine = match state.engine {
-        EngineStatus::NotConnected => "engine: not connected",
-        EngineStatus::Scripted => "source: scripted",
-    };
     let mut spans = vec![
         Span::styled(" DockPulse ", theme.header),
         Span::styled(state.mode.label(), theme.accent),
         Span::raw(" | "),
-        Span::raw(engine),
     ];
+    if state.mode == Mode::Demo {
+        spans.push(Span::raw(match state.engine {
+            EngineStatus::NotConnected => "engine: not connected",
+            EngineStatus::Scripted => "source: scripted",
+        }));
+    } else {
+        let health = &state.engine_health;
+        let (text, style) = match health.state {
+            ConnectionState::Connected => (
+                format!("engine: connected (epoch {})", health.epoch),
+                Some(theme.ok),
+            ),
+            ConnectionState::Degraded => ("engine: degraded".to_owned(), Some(theme.warn)),
+            ConnectionState::Connecting => ("engine: connecting".to_owned(), None),
+            ConnectionState::Reconnecting => ("engine: reconnecting".to_owned(), Some(theme.warn)),
+            ConnectionState::Disconnected => ("engine: disconnected".to_owned(), Some(theme.warn)),
+            ConnectionState::Error => ("engine: error".to_owned(), Some(theme.warn)),
+            ConnectionState::Incompatible => ("engine: incompatible".to_owned(), Some(theme.crit)),
+            ConnectionState::Disabled => ("engine: disabled".to_owned(), Some(theme.dim)),
+        };
+        match style {
+            Some(style) => spans.push(Span::styled(text, style)),
+            None => spans.push(Span::raw(text)),
+        }
+    }
     if let (Some(os), Some(kernel)) = (&state.host.os, &state.host.kernel) {
         spans.push(Span::raw(" | "));
         spans.push(Span::raw(format!("{os} {kernel}")));

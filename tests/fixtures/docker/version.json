@@ -1,0 +1,11 @@
+{
+  "Version": "27.3.1",
+  "ApiVersion": "1.47",
+  "MinAPIVersion": "1.24",
+  "GitCommit": "41aa4d3",
+  "GoVersion": "go1.22.7",
+  "Os": "linux",
+  "Arch": "amd64",
+  "KernelVersion": "6.8.0",
+  "BuildTime": "2024-10-17T00:00:00.000000000+00:00"
+}

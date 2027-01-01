@@ -67,6 +67,11 @@ pub struct Cli {
     /// Host sampling interval in milliseconds (monitor mode; minimum 250).
     #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(250..=60_000), default_value_t = 1_000)]
     pub refresh_ms: u64,
+
+    /// Container engine endpoint, e.g. unix:///run/user/1000/docker.sock or tcp://127.0.0.1:2375.
+    /// Defaults to $DOCKER_HOST, then the platform socket.
+    #[arg(long, global = true)]
+    pub docker_host: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Subcommand)]
@@ -79,7 +84,7 @@ enum Commands {
 
 /// Resolved runtime settings. Built from the CLI plus an environment lookup, so
 /// resolution is testable without touching the process environment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub mode: Mode,
     pub theme: ThemeKind,
@@ -87,6 +92,8 @@ pub struct Settings {
     pub alt_screen: bool,
     /// Host sampling interval in milliseconds, already clamped to >= 250.
     pub refresh_ms: u64,
+    /// Explicit engine endpoint; `None` falls back to $DOCKER_HOST/platform.
+    pub docker_host: Option<String>,
 }
 
 pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -106,6 +113,7 @@ impl Cli {
             ascii: self.ascii || !locale_is_utf8(env),
             alt_screen: !self.no_alt_screen,
             refresh_ms: self.refresh_ms.max(250),
+            docker_host: self.docker_host.clone(),
         }
     }
 }

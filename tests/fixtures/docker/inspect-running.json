@@ -1,0 +1,41 @@
+{
+  "Id": "5b1e0c3a9d21abababababababababababababababababababababababababab",
+  "Created": "2026-01-01T00:00:00.000000000Z",
+  "Path": "/docker-entrypoint.sh",
+  "Args": [
+    "nginx",
+    "-g",
+    "daemon off;"
+  ],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 4242,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-01-01T00:00:05.000000000Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "Health": {
+      "Status": "healthy",
+      "FailingStreak": 0,
+      "Log": []
+    }
+  },
+  "Image": "sha256:8c2b7a1c9d21",
+  "Name": "/webapp",
+  "RestartCount": 1,
+  "Config": {
+    "Image": "nginx:1.27",
+    "Labels": {
+      "com.docker.compose.project": "dockpulse-dev"
+    }
+  },
+  "HostConfig": {
+    "Memory": 0,
+    "NanoCpus": 0
+  }
+}

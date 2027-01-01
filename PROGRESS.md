@@ -273,6 +273,96 @@ non-Linux platforms, Windows/macOS behaviour.
 
 ---
 
+## Phase 03 — Docker engine monitoring
+
+Status: **implemented** on Linux x86_64. Live-daemon behaviour is unverified
+in this sandbox (no Docker socket exists here); all ordinary tests are
+daemon-free by design, and an opt-in live test is provided.
+
+Files created:
+
+- `src/engine/{mod,endpoint,docker,stats,health,dto,mock}.rs`
+- `src/collect/{mod,inventory,stats,events}.rs`
+- `src/app/update/engine.rs`
+- `tests/engine_fixtures.rs`, `tests/scheduler.rs`, `tests/live_engine.rs`
+  (ignored), `tests/fixtures/docker/*.json` (7 payloads)
+
+Files modified: `Cargo.toml`/`Cargo.lock` (Bollard `=0.22.0` with only
+`http,pipe`; `serde`, `serde_json`, `futures-util` direct pins),
+`src/cli.rs` (`--docker-host`), `src/lib.rs`, `src/app.rs` (collector spawn +
+engine channel in the loop), `src/app/event.rs`, `src/app/state.rs` (row
+fields, engine health fields, table helpers), `src/app/update.rs`,
+`src/sanitize.rs` (status text), `src/ui/{header,table,details}.rs`,
+`src/demo/mod.rs` (new row fields), `README.md`.
+
+Implemented:
+
+- One object-safe read-only `Engine` trait; Bollard types exist only in
+  `engine/docker.rs`. The adapter connects pinned at API 1.24 and negotiates
+  to the daemon's version once, then maps list/inspect/one-shot stats/
+  windowed events to domain types via `engine::dto` (pure `Value` mapping,
+  fixture-tested). Failures map to `EngineError` with status-code-only
+  messages — no socket paths, credentials, or daemon payloads.
+- Endpoint resolution: explicit `--docker-host`, then `$DOCKER_HOST`, then
+  the platform default. `unix://`, `npipe://`, `tcp://`/`http://` supported;
+  `https://` and `ssh://` are rejected as incompatible with operator guidance.
+- Connection health machine: Disabled/Connecting/Connected/Degraded/
+  Reconnecting/Disconnected/Error/Incompatible, exponential backoff
+  1s→30s with deterministic ±20% jitter, fixed 30s retry for
+  permission/incompatible failures, epoch bumped exactly once per
+  (re)connection. Per-container failures never degrade global health.
+- Collector poll loop (ping on reconnect → events window → inventory with
+  targeted inspects → stats sweep): max 8 stats requests in flight, sweep
+  deadline at 80% of the cycle interval, 5s per-request timeout. Event
+  cursor and inspect-on-change keep inventory honest without per-cycle
+  inspect storms; bounded channel (`try_send`) so the engine can never stall
+  the UI thread.
+- Derivation (pure, table-tested): CPU% via online CPUs, cgroup v1 `cache`
+  and v2 `inactive_file` memory accounting, unlimited/sentinel limits have
+  no percentage, counter resets and >3×interval gaps suppress one rate tick
+  instead of spiking.
+- UI: header engine state + epoch, health-aware empty states, stale rows
+  dimmed (never dropped) with a details-panel explanation, NET/BLK columns
+  at wide widths, details rows for engine status text, created/started/
+  finished stamps, memory available, network/block totals and stats age.
+  OOM and destroy events land immediately; reducer drops old-epoch data and
+  sanitizes every engine string.
+
+Verification:
+
+- `cargo test --locked`: **212 passed** (187 unit + 4 CLI + 7
+  `tests/host_metrics.rs` + 8 `tests/engine_fixtures.rs` + 6
+  `tests/scheduler.rs`), 0 failed, 1 ignored (`live_engine`, needs a real
+  daemon). Spec-named tests present: `cpu_pct_uses_online_cpus`,
+  `unlimited_memory_has_no_percentage`,
+  `restart_resets_baseline_without_spike`,
+  `sweep_deadline_abandons_slow_requests`,
+  `max_in_flight_never_exceeds_limit`, `reconnect_bumps_epoch_once`,
+  `rows_are_stale_marked_not_dropped`, `stats_from_old_epoch_are_ignored`.
+  `[verified]`
+- `RUSTFLAGS="-D warnings" cargo check --locked --all-targets` clean.
+  `[verified]`
+- **Not run (environment blockers, not claimed):** `cargo fmt --check`,
+  `cargo clippy` (no `rustfmt`/`clippy` binaries in the sandbox toolchain),
+  `cargo audit --deny warnings` and `cargo deny check` (binaries absent;
+  outbound registry access is restricted in this sandbox — the lockfile was
+  resolved against a local index mirror and compiled from a vendored source
+  tree, 171 packages). Re-run all four with a full toolchain before merge.
+- Release binary: **4,095,592 bytes** `[measured]` (Phase 02: 1,999,888).
+  Growth is the Bollard/hyper HTTP stack; still under the 10 MiB budget.
+- Real PTY smoke `[verified]` (release binary, xterm-256color, 160×45):
+  `demo` renders and exits 0 on `q`; `monitor` with no socket present shows
+  the engine connecting/reconnecting state and exits 0;
+  `monitor --docker-host ssh://...` shows `engine: incompatible` and exits 0.
+  No live daemon exists in this sandbox, so the Connected rendering path is
+  covered by the mock-pipeline tests only.
+
+Not measured: live-daemon end-to-end behaviour, polling overhead/latency
+against a real engine, Windows/macOS (named-pipe code is cfg-gated and
+uncompiled here), RSS/idle CPU.
+
+---
+
 ## Phase status board
 
 | Phase | Status | Evidence / blocker |
@@ -280,7 +370,7 @@ non-Linux platforms, Windows/macOS behaviour.
 | 00 Foundation | **complete** | gates + pty smoke + 1.15 MiB binary |
 | 01 Dashboard + demo | **implemented** | 96 tests, five gates, pty smoke, 1.59 MiB binary; not merged |
 | 02 Host metrics | **implemented** | 144 tests, five gates, pty smoke on Linux x86_64 (Alpine/musl container); PR open, not merged |
-| 03 Docker | planned | depends on 02 |
+| 03 Docker | **implemented** | 212 tests, PTY smokes, 3.91 MiB binary; live-daemon run unverified (no socket in sandbox); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 04 Logs + config | planned | depends on 03 |
 | 05 Diagnostics | planned | depends on 02/03/04 |
 | 06 Record/replay | planned | depends on 05; schema `/1` freezes at its DoD |
@@ -303,13 +393,18 @@ non-Linux platforms, Windows/macOS behaviour.
 | Interactive dashboard, keymap, themes, ASCII, layout classes | verified (tests + pty smoke) |
 | Offline deterministic demo (replay) | verified (tests) |
 | Host metrics (CPU/mem/swap/disk/network) | verified (Linux x86_64 container; mocked-source tests for gaps/caps/resets) |
-| Containers, logs, diagnostics | planned |
+| Containers (discovery, stats, health, lifecycle) | verified (Linux x86_64; live daemon unverified — mock/fixture pipeline + PTY failure paths) |
+| Logs, diagnostics | planned |
 | Windows 11 / macOS behaviour | unverified |
 | RSS, idle CPU, startup, input latency | unmeasured |
 
 ## Next actions (require explicit instruction)
 
-1. Review and merge the Phase 01 PR (not merged by the agent), then the
-   Phase 02 PR (not merged by the agent).
-2. Phase 03: Docker engine behind the same collector pattern.
-3. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.
+1. Review and merge the open phase PRs (01, 02, 03) — not merged by the agent.
+2. On a machine with Docker and a full toolchain: run
+   `cargo test --test live_engine -- --ignored`, `cargo fmt --check`,
+   `cargo clippy --locked --all-targets -- -D warnings`,
+   `cargo audit --deny warnings`, `cargo deny check`.
+3. Phase 04: bounded log streaming + configuration, behind the same engine
+   trait (read-only `logs` addition).
+4. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.
