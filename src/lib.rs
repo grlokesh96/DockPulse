@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod check;
 pub mod cli;
 pub mod clock;
 pub mod config;
@@ -14,6 +15,7 @@ pub mod logs;
 pub mod error;
 pub mod metrics;
 pub mod record;
+pub mod report;
 pub mod replay;
 pub mod sanitize;
 pub mod terminal;

@@ -1,0 +1,115 @@
+{
+  "completeness": "complete",
+  "containers": [
+    {
+      "id": "5b1e0c3a9d21",
+      "image": "app:2.4.1",
+      "mean_cpu_pct": 18.836,
+      "mean_mem_pct": 53.435,
+      "name": "api",
+      "oom_kills": 0,
+      "peak_cpu_pct": 44.8,
+      "peak_mem_pct": 96.9,
+      "restarts": 0,
+      "samples": 721
+    },
+    {
+      "id": "c0ffee0db001",
+      "image": "postgres:16.3",
+      "mean_cpu_pct": 3.1,
+      "mean_mem_pct": null,
+      "name": "db",
+      "oom_kills": 0,
+      "peak_cpu_pct": 3.1,
+      "peak_mem_pct": null,
+      "restarts": 0,
+      "samples": 721
+    },
+    {
+      "id": "9e7d0a4f2b6c",
+      "image": "nginx:1.27",
+      "mean_cpu_pct": 1.0,
+      "mean_mem_pct": null,
+      "name": "proxy",
+      "oom_kills": 0,
+      "peak_cpu_pct": 1.0,
+      "peak_mem_pct": null,
+      "restarts": 0,
+      "samples": 721
+    }
+  ],
+  "findings": [
+    {
+      "evidence": {
+        "mem_pct": "96.9",
+        "mem_used": "520093696",
+        "samples": "295",
+        "window_s": "300"
+      },
+      "first_seen_ms": 250000,
+      "last_seen_ms": 515000,
+      "rule": "D004",
+      "severity": "warn",
+      "subject": "5b1e0c3a9d21"
+    },
+    {
+      "evidence": {
+        "crit_pct": "95",
+        "mem_pct": "96.9",
+        "mem_used": "520093696",
+        "samples": "10",
+        "warn_pct": "85"
+      },
+      "first_seen_ms": 415000,
+      "last_seen_ms": 524000,
+      "rule": "D003",
+      "severity": "crit",
+      "subject": "5b1e0c3a9d21"
+    },
+    {
+      "evidence": {
+        "exit_code": "137",
+        "oom_killed": "true",
+        "source": "container-state"
+      },
+      "first_seen_ms": 510000,
+      "last_seen_ms": 560000,
+      "rule": "D005",
+      "severity": "crit",
+      "subject": "5b1e0c3a9d21"
+    },
+    {
+      "evidence": {
+        "restart_count": "3",
+        "restarts_in_window": "3",
+        "window_s": "600"
+      },
+      "first_seen_ms": 540000,
+      "last_seen_ms": 660500,
+      "rule": "D006",
+      "severity": "warn",
+      "subject": "5b1e0c3a9d21"
+    }
+  ],
+  "gaps": [],
+  "host": {
+    "mean_cpu_pct": 39.947,
+    "mean_mem_pct": 57.415,
+    "peak_cpu_pct": 45.9,
+    "peak_load1": 1.836,
+    "peak_mem_pct": 70.8,
+    "samples": 721
+  },
+  "recording": {
+    "duration_ms": 720000,
+    "events": 3617,
+    "first_seq": 1,
+    "last_seq": 3618,
+    "recorded_at_ms": 0,
+    "schema": "dockpulse.record/1",
+    "tick_ms": 1000,
+    "tool_version": "0.1.0"
+  },
+  "schema": "dockpulse.report/1",
+  "tool_version": "0.1.0"
+}

@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use clap::{Parser, Subcommand, ValueEnum};
 
@@ -16,6 +19,10 @@ pub enum Mode {
     Demo,
     Record,
     Replay,
+    /// Headless policy evaluation (never builds a TUI).
+    Check,
+    /// Headless recording summary (never builds a TUI).
+    Report,
 }
 
 impl Mode {
@@ -25,6 +32,8 @@ impl Mode {
             Self::Demo => "demo",
             Self::Record => "record",
             Self::Replay => "replay",
+            Self::Check => "check",
+            Self::Report => "report",
         }
     }
 
@@ -34,6 +43,8 @@ impl Mode {
             Self::Demo => "dockpulse demo",
             Self::Record => "dockpulse record",
             Self::Replay => "dockpulse replay",
+            Self::Check => "dockpulse check",
+            Self::Report => "dockpulse report",
         }
     }
 }
@@ -90,6 +101,105 @@ pub struct RecordArgs {
     pub force: bool,
     pub format: Option<String>,
     pub stats_every_ms: Option<u64>,
+}
+
+/// `check --fail-on` policy threshold (PRODUCT-REQUIREMENTS §6).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum FailOn {
+    /// Any warning-or-worse diagnostic finding observed by the rules.
+    Any,
+    /// Only critical findings (the default).
+    #[default]
+    Critical,
+    /// Any running container whose health is `unhealthy`.
+    Unhealthy,
+}
+
+impl FailOn {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Critical => "critical",
+            Self::Unhealthy => "unhealthy",
+        }
+    }
+}
+
+/// `check --format` output format.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum CheckFormat {
+    /// Human-readable lines (the default).
+    #[default]
+    Text,
+    /// `dockpulse.check/1` JSON document.
+    Json,
+}
+
+/// `report --format` output format.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum ReportFormat {
+    /// Human-readable summary (the default).
+    #[default]
+    Text,
+    /// `dockpulse.report/1` JSON document.
+    Json,
+    /// RFC 4180 CSV with formula-injection guarding.
+    Csv,
+}
+
+/// Arguments of the `check` subcommand (defaults resolved in `main`).
+#[derive(Clone, Debug, Default)]
+pub struct CheckArgs {
+    pub fail_on: Option<FailOn>,
+    pub format: Option<CheckFormat>,
+    /// Raw `--window` text; parsed by [`parse_window`].
+    pub window: Option<String>,
+    pub samples: Option<u64>,
+    pub from: Option<PathBuf>,
+}
+
+/// Arguments of the `report` subcommand (defaults resolved in `main`).
+#[derive(Clone, Debug, Default)]
+pub struct ReportArgs {
+    pub file: Option<PathBuf>,
+    pub from: Option<PathBuf>,
+    pub format: Option<ReportFormat>,
+    pub output: Option<PathBuf>,
+}
+
+/// Parses a `check --window` duration: a bare number is seconds;
+/// suffixes `s`, `m`, `h` multiply (`30s`, `2m`, `1h`). Zero, empty,
+/// malformed, and >24 h values are rejected (the caller exits 2).
+pub fn parse_window(text: &str) -> Result<Duration, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("window must not be empty".to_owned());
+    }
+    // Suffix letters are ASCII (one byte), so index slicing is safe.
+    let (digits, multiplier) = match text.chars().last() {
+        Some('h') => (&text[..text.len() - 1], 3_600),
+        Some('m') => (&text[..text.len() - 1], 60),
+        Some('s') => (&text[..text.len() - 1], 1),
+        _ => (text, 1),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "invalid window {text:?} (expected e.g. 30s, 2m, 1h, or bare seconds)"
+        ));
+    }
+    let value: u64 = digits
+        .parse()
+        .map_err(|_| format!("invalid window {text:?}: number too large"))?;
+    let seconds = value
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("invalid window {text:?}: number too large"))?;
+    if seconds == 0 {
+        return Err("window must be at least 1 second".to_owned());
+    }
+    if seconds > 86_400 {
+        return Err(format!("window {text:?} exceeds 24h"));
+    }
+    Ok(Duration::from_secs(seconds))
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
@@ -200,6 +310,38 @@ enum Commands {
         #[arg(long)]
         speed: Option<f64>,
     },
+    /// Evaluate policy headlessly and exit 0/1/2 (never needs a terminal).
+    Check {
+        /// Violation threshold: `any` (warning+), `critical` (default), or `unhealthy`.
+        #[arg(long, value_enum)]
+        fail_on: Option<FailOn>,
+        /// Output format: `text` (default) or `json` (dockpulse.check/1).
+        #[arg(long, value_enum)]
+        format: Option<CheckFormat>,
+        /// Live sampling window, e.g. 30s, 2m, 1h (default 30s).
+        #[arg(long)]
+        window: Option<String>,
+        /// Number of sampling rounds to collect (live mode).
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=100_000))]
+        samples: Option<u64>,
+        /// Evaluate a recording file instead of the live engine (offline).
+        #[arg(long)]
+        from: Option<PathBuf>,
+    },
+    /// Summarise a recording file as text, JSON, or CSV (offline, no terminal needed).
+    Report {
+        /// Recording file in dockpulse.record/1 format.
+        file: Option<PathBuf>,
+        /// Recording file to summarise (alternative to the positional file).
+        #[arg(long)]
+        from: Option<PathBuf>,
+        /// Output format: `text` (default), `json` (dockpulse.report/1), or `csv`.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// Write the report to this file instead of stdout.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
 }
 
 /// Resolved runtime settings. Built from the CLI plus an environment lookup, so
@@ -240,6 +382,8 @@ impl Cli {
             Some(Commands::Demo { .. }) => Mode::Demo,
             Some(Commands::Record { .. }) => Mode::Record,
             Some(Commands::Replay { .. }) => Mode::Replay,
+            Some(Commands::Check { .. }) => Mode::Check,
+            Some(Commands::Report { .. }) => Mode::Report,
             Some(Commands::Monitor) | None => Mode::Monitor,
         }
     }
@@ -298,6 +442,44 @@ impl Cli {
     pub fn demo_speed_value(&self) -> Option<f64> {
         match &self.command {
             Some(Commands::Demo { speed, .. }) => *speed,
+            _ => None,
+        }
+    }
+
+    /// `check` subcommand arguments, when invoked.
+    pub fn check_args(&self) -> Option<CheckArgs> {
+        match &self.command {
+            Some(Commands::Check {
+                fail_on,
+                format,
+                window,
+                samples,
+                from,
+            }) => Some(CheckArgs {
+                fail_on: *fail_on,
+                format: *format,
+                window: window.clone(),
+                samples: *samples,
+                from: from.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// `report` subcommand arguments, when invoked.
+    pub fn report_args(&self) -> Option<ReportArgs> {
+        match &self.command {
+            Some(Commands::Report {
+                file,
+                from,
+                format,
+                output,
+            }) => Some(ReportArgs {
+                file: file.clone(),
+                from: from.clone(),
+                format: *format,
+                output: output.clone(),
+            }),
             _ => None,
         }
     }
@@ -541,5 +723,40 @@ mod tests {
         assert!(!cli.settings(&no_env).alt_screen);
         let default = Cli::try_parse_from(["dockpulse"]).expect("should parse");
         assert!(default.settings(&no_env).alt_screen);
+    }
+
+    #[test]
+    fn window_parse_accepts_plain_and_suffixed_seconds() {
+        assert_eq!(parse_window("30").unwrap(), Duration::from_secs(30));
+        assert_eq!(parse_window("30s").unwrap(), Duration::from_secs(30));
+        assert_eq!(parse_window("2m").unwrap(), Duration::from_secs(120));
+        assert_eq!(parse_window("1h").unwrap(), Duration::from_secs(3_600));
+        assert_eq!(parse_window(" 45s ").unwrap(), Duration::from_secs(45));
+    }
+
+    #[test]
+    fn window_parse_rejects_garbage_zero_and_overflow() {
+        for bad in ["", " ", "0", "0s", "-5s", "abc", "1.5m", "25h", "99999999999999999999h"] {
+            assert!(parse_window(bad).is_err(), "expected rejection: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn check_fail_on_validation_rejects_unknown_value() {
+        assert!(Cli::try_parse_from(["dockpulse", "check", "--fail-on", "bogus"]).is_err());
+        let ok = Cli::try_parse_from(["dockpulse", "check", "--fail-on", "any"]).expect("parse");
+        assert_eq!(ok.check_args().unwrap().fail_on, Some(FailOn::Any));
+        assert!(Cli::try_parse_from(["dockpulse", "check", "--samples", "0"]).is_err());
+    }
+
+    #[test]
+    fn help_lists_check_and_report_commands() {
+        // Rendered through clap's own help: both subcommands must appear.
+        let rendered = {
+            use clap::CommandFactory;
+            Cli::command().render_help().to_string()
+        };
+        assert!(rendered.contains("check"), "help missing check:\n{rendered}");
+        assert!(rendered.contains("report"), "help missing report:\n{rendered}");
     }
 }

@@ -1,0 +1,12 @@
+{"first_seq":1,"host":{},"kind":"header","options":{"include_logs":false,"max_bytes":67108864,"stats_every":1000},"recorded_at_ms":1700000000000,"schema":"dockpulse.record/1","seq":1,"t_ms":0,"tick_ms":1000,"tool_version":"0.1.0","v":1}
+{"containers":[{"compose_project":"shop","exit_code":null,"health":"healthy","id12":"5b1e0c3a9d21","image":"app:2.4.1","mem_limit":536870912,"name":"api","oom_killed":false,"ports":[],"restart_count":0,"started_at_ms":0,"state":"running"}],"kind":"inventory","seq":2,"t_ms":0,"v":1}
+{"cpu_pct":40.0,"kind":"host_metric","load1":1.6,"mem_total":17179869184,"mem_used":9448928051,"seq":3,"t_ms":0,"v":1}
+{"blk_read_bps":0.0,"blk_write_bps":0.0,"cpu_pct":10.0,"id12":"5b1e0c3a9d21","kind":"container_stat","mem_limit":536870912,"mem_pct":50.0,"mem_used":268435456,"net_rx_bps":0.0,"net_tx_bps":0.0,"reset":false,"restart_count":0,"seq":4,"t_ms":1000,"v":1}
+{"blk_read_bps":0.0,"blk_write_bps":0.0,"cpu_pct":20.0,"id12":"5b1e0c3a9d21","kind":"container_stat","mem_limit":536870912,"mem_pct":60.0,"mem_used":322122547,"net_rx_bps":0.0,"net_tx_bps":0.0,"reset":false,"restart_count":0,"seq":5,"t_ms":2000,"v":1}
+{"blk_read_bps":0.0,"blk_write_bps":0.0,"cpu_pct":30.0,"id12":"5b1e0c3a9d21","kind":"container_stat","mem_limit":536870912,"mem_pct":70.0,"mem_used":375809638,"net_rx_bps":0.0,"net_tx_bps":0.0,"reset":false,"restart_count":1,"seq":6,"t_ms":3000,"v":1}
+{"at_ms":1700000004000,"event":"restart","exit_code":null,"health":null,"id12":"5b1e0c3a9d21","kind":"lifecycle","oom_killed":null,"seq":7,"t_ms":4000,"v":1}
+{"at_ms":1700000005000,"event":"restart","exit_code":null,"health":null,"id12":"5b1e0c3a9d21","kind":"lifecycle","oom_killed":null,"seq":8,"t_ms":5000,"v":1}
+{"at_ms":1700000006000,"event":"die","exit_code":137,"health":null,"id12":"5b1e0c3a9d21","kind":"lifecycle","oom_killed":true,"seq":9,"t_ms":6000,"v":1}
+{"at_ms":1700000006000,"event":"oom","exit_code":137,"health":null,"id12":"5b1e0c3a9d21","kind":"lifecycle","oom_killed":true,"seq":10,"t_ms":6000,"v":1}
+{"cpu_pct":41.0,"kind":"host_metric","load1":1.7,"mem_total":17179869184,"mem_used":9500000000,"seq":11,"t_ms":6000,"v":1}
+{"dropped_total":0,"events":12,"kind":"end","last_seq":12,"reason":"duration","seq":12,"t_ms":6000,"v":1}
