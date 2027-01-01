@@ -35,11 +35,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - name: Formatting check
-        shell: bash
-        run: |
-          cargo fmt --all -- --check > fmt.diff; STATUS=$?
-          echo "::error title=fmt-diff::$(base64 -w0 fmt.diff)"
-          exit $STATUS
+        run: cargo fmt --all -- --check
       - name: Compilation check (locked)
         run: cargo check --locked --all-targets
       - name: Clippy (locked, warnings denied)
