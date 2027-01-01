@@ -1,0 +1,6 @@
+# Byte-significant fixtures (recordings, golden reports) and Rust sources
+# must check out with LF on every platform. Without this, Windows runners
+# (core.autocrlf) convert the golden report fixture to CRLF and the
+# byte-exact tests in tests/cli_report.rs fail (Phase 10 CI finding).
+* text=auto eol=lf
+*.jsonl text eol=lf
