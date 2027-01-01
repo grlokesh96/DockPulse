@@ -1,78 +1,57 @@
+//! Runtime: terminal session, input thread, and the frame-throttled event loop.
+//! All state changes go through `app::update::update`; this module only moves events
+//! and draws frames.
+
+pub mod event;
+pub mod shutdown;
+pub mod state;
+pub mod update;
+
 use std::{
     any::Any,
     io,
     panic::{self, AssertUnwindSafe},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::Duration,
 };
 
-#[cfg(unix)]
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
-#[cfg(unix)]
-use signal_hook::{consts::SIGINT, flag};
-
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::{
-    Frame, Terminal,
-    backend::CrosstermBackend,
-    widgets::{Block, Borders, Paragraph},
+use crossterm::event::{self as ct, Event};
+use ratatui::{Terminal, backend::CrosstermBackend};
+use tokio::{
+    sync::mpsc,
+    time::{Interval, MissedTickBehavior, interval},
 };
 
 use crate::{
-    cli::Mode,
+    cli::Settings,
+    clock::{Clock, RealClock},
     error::AppError,
     terminal::{CrosstermTerminal, TerminalGuard},
+    ui,
 };
+use event::AppEvent;
+use shutdown::Interrupt;
+use state::AppState;
 
-const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// Minimum time between frames (about 30 fps).
+pub const FRAME_BUDGET: Duration = Duration::from_millis(33);
+/// Maximum events applied before a draw, so a flood of input cannot starve rendering.
+pub const DRAIN_LIMIT: usize = 256;
+/// Clock tick period. Drives replay playback and notice expiry.
+pub const TICK_INTERVAL: Duration = Duration::from_millis(100);
+/// Bounded input queue. The input thread blocks when it is full (back-pressure).
+pub const INPUT_QUEUE: usize = 256;
+const INPUT_POLL: Duration = Duration::from_millis(100);
 
-struct Interrupt {
-    #[cfg(unix)]
-    requested: Arc<AtomicBool>,
-    // Keep the registration for the process lifetime. signal-hook does not
-    // restore the previous OS handler when an action is unregistered.
-    #[cfg(unix)]
-    _registration: signal_hook::SigId,
-}
-
-#[cfg(unix)]
-impl Interrupt {
-    fn new() -> Result<Self, AppError> {
-        let requested = Arc::new(AtomicBool::new(false));
-        let registration = flag::register(SIGINT, Arc::clone(&requested))
-            .map_err(AppError::from)
-            .map_err(|error| error.context("could not register SIGINT handler"))?;
-
-        Ok(Self {
-            requested,
-            _registration: registration,
-        })
-    }
-
-    fn requested(&self) -> bool {
-        self.requested.load(Ordering::Relaxed)
-    }
-}
-
-#[cfg(not(unix))]
-impl Interrupt {
-    fn new() -> Result<Self, AppError> {
-        Ok(Self {})
-    }
-
-    fn requested(&self) -> bool {
-        false
-    }
-}
-
-pub fn run(mode: Mode) -> Result<(), AppError> {
+pub fn run(settings: Settings) -> Result<(), AppError> {
     // Panic output is held until the terminal guard has restored the screen.
     let previous_hook = panic::take_hook();
     panic::set_hook(Box::new(|_| {}));
-    let result = panic::catch_unwind(AssertUnwindSafe(|| run_inner(mode)));
+    let result = panic::catch_unwind(AssertUnwindSafe(|| run_inner(settings)));
     panic::set_hook(previous_hook);
 
     match result {
@@ -84,13 +63,13 @@ pub fn run(mode: Mode) -> Result<(), AppError> {
     }
 }
 
-fn run_inner(mode: Mode) -> Result<(), AppError> {
+fn run_inner(settings: Settings) -> Result<(), AppError> {
     let interrupt = Interrupt::new()?;
-    let mut guard = TerminalGuard::new(CrosstermTerminal)
+    let mut guard = TerminalGuard::with_options(CrosstermTerminal, settings.alt_screen)
         .map_err(|error| error.context("could not initialise terminal"))?;
 
     // Catch UI panics while the guard is still alive so cleanup errors are not lost.
-    let result = panic::catch_unwind(AssertUnwindSafe(|| run_ui(mode, &interrupt)));
+    let result = panic::catch_unwind(AssertUnwindSafe(|| run_ui(settings, &interrupt)));
     let cleanup = guard.cleanup();
 
     match result {
@@ -106,90 +85,125 @@ fn run_inner(mode: Mode) -> Result<(), AppError> {
     }
 }
 
-fn run_ui(mode: Mode, interrupt: &Interrupt) -> Result<(), AppError> {
+fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
+    let mut state = AppState::new(settings);
+    update::rebuild_from_replay_if_demo(&mut state);
+
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)
         .map_err(AppError::from)
         .map_err(|error| error.context("could not create terminal renderer"))?;
-    let mut needs_draw = true;
+
+    let (tx, mut rx) = mpsc::channel(INPUT_QUEUE);
+    let stop_input = Arc::new(AtomicBool::new(false));
+    let _input = spawn_input_thread(tx.clone(), Arc::clone(&stop_input));
+    drop(tx);
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(AppError::from)
+        .map_err(|error| error.context("could not start runtime"))?;
+
+    let clock = RealClock::new();
+    let result = runtime.block_on(run_loop(
+        &mut state,
+        &mut rx,
+        &clock,
+        &interrupt.flag(),
+        |state| {
+            terminal
+                .draw(|frame| ui::render(frame, state))
+                .map(|_| ())
+                .map_err(AppError::from)
+                .map_err(|error| error.context("could not draw terminal UI"))
+        },
+    ));
+
+    stop_input.store(true, Ordering::Relaxed);
+    // Dropping the runtime here abandons any pending work; the input thread exits on its next poll.
+    drop(runtime);
+    result
+}
+
+/// The event loop. `draw` is injected so tests can run it without a terminal.
+///
+/// Each iteration: interrupt check, then a biased select over input, the tick, and
+/// the frame timer. Input is drained up to [`DRAIN_LIMIT`] before one draw, and draws
+/// are spaced at least [`FRAME_BUDGET`] apart.
+pub async fn run_loop<D>(
+    state: &mut AppState,
+    rx: &mut mpsc::Receiver<AppEvent>,
+    clock: &dyn Clock,
+    interrupt: &AtomicBool,
+    mut draw: D,
+) -> Result<(), AppError>
+where
+    D: FnMut(&AppState) -> Result<(), AppError>,
+{
+    let mut ticks = interval(TICK_INTERVAL);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut frames: Interval = interval(FRAME_BUDGET);
+    frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut dirty = true;
 
     loop {
-        if interrupt.requested() {
+        if state.quit {
             return Ok(());
         }
-
-        if needs_draw {
-            terminal
-                .draw(|frame| render(frame, mode))
-                .map_err(AppError::from)
-                .map_err(|error| error.context("could not draw terminal UI"))?;
-            needs_draw = false;
-        }
-
-        if let Some(event) = poll_events(interrupt)? {
-            match event {
-                Event::Key(key) => {
-                    if should_quit(key) {
-                        return Ok(());
+        tokio::select! {
+            biased;
+            received = rx.recv() => {
+                let Some(first) = received else {
+                    // Input thread is gone; keep ticking so the screen stays honest.
+                    state.quit = true;
+                    continue;
+                };
+                dirty |= update::update(state, first).redraw;
+                for _ in 1..DRAIN_LIMIT {
+                    match rx.try_recv() {
+                        Ok(event) => dirty |= update::update(state, event).redraw,
+                        Err(_) => break,
                     }
                 }
-                Event::Resize(_, _) => needs_draw = true,
-                _ => {}
+            }
+            _ = ticks.tick() => {
+                if interrupt.load(Ordering::Relaxed) {
+                    update::update(state, AppEvent::Shutdown);
+                } else {
+                    dirty |= update::update(state, AppEvent::Tick(clock.now_tick())).redraw;
+                }
+            }
+            _ = frames.tick(), if dirty => {
+                draw(state)?;
+                dirty = false;
             }
         }
     }
 }
 
-fn poll_events(interrupt: &Interrupt) -> Result<Option<Event>, AppError> {
-    let ready = match event::poll(INPUT_POLL_INTERVAL) {
-        Ok(ready) => ready,
-        Err(_) if interrupt.requested() => return Ok(None),
-        Err(error) => {
-            return Err(AppError::from(error).context("could not poll terminal input"));
+fn spawn_input_thread(tx: mpsc::Sender<AppEvent>, stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            match ct::poll(INPUT_POLL) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => return,
+            }
+            let event = match ct::read() {
+                Ok(event) => event,
+                Err(_) => return,
+            };
+            let mapped = match event {
+                Event::Key(key) => AppEvent::Input(key),
+                Event::Resize(width, height) => AppEvent::Resize(width, height),
+                _ => continue,
+            };
+            if tx.blocking_send(mapped).is_err() {
+                return;
+            }
         }
-    };
-
-    if !ready {
-        return Ok(None);
-    }
-
-    match event::read() {
-        Ok(event) => Ok(Some(event)),
-        Err(_) if interrupt.requested() => Ok(None),
-        Err(error) => Err(AppError::from(error).context("could not read terminal input")),
-    }
-}
-
-fn screen_text(mode: Mode) -> String {
-    let label = mode.label();
-    let description = match mode {
-        Mode::Monitor => "Local workload collection is not connected in Phase 00.",
-        Mode::Demo => "Offline demo only; no workloads were inspected.",
-    };
-    format!("Active mode: {label}\n{description}\n\nPress q, Esc, or Ctrl+C to quit.")
-}
-
-fn render(frame: &mut Frame<'_>, mode: Mode) {
-    let label = mode.label();
-    let widget = Paragraph::new(screen_text(mode)).block(
-        Block::default()
-            .title(format!("DockPulse - {label} mode"))
-            .borders(Borders::ALL),
-    );
-
-    frame.render_widget(widget, frame.area());
-}
-
-fn should_quit(key: KeyEvent) -> bool {
-    if key.kind == KeyEventKind::Release {
-        return false;
-    }
-
-    match key.code {
-        KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => true,
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => true,
-        _ => false,
-    }
+    })
 }
 
 fn panic_message(payload: Box<dyn Any + Send>) -> String {
@@ -203,42 +217,4 @@ fn panic_message(payload: Box<dyn Any + Send>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quit_keys_are_recognised() {
-        assert!(should_quit(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE
-        )));
-        assert!(should_quit(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-        assert!(should_quit(KeyEvent::new(
-            KeyCode::Char('c'),
-            KeyModifiers::CONTROL
-        )));
-    }
-
-    #[test]
-    fn release_and_plain_c_do_not_quit() {
-        assert!(!should_quit(KeyEvent::new(
-            KeyCode::Char('c'),
-            KeyModifiers::NONE
-        )));
-        assert!(!should_quit(KeyEvent::new_with_kind(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
-            KeyEventKind::Release,
-        )));
-    }
-
-    #[test]
-    fn screen_identifies_the_active_mode() {
-        let monitor = screen_text(Mode::Monitor);
-        let demo = screen_text(Mode::Demo);
-
-        assert!(monitor.contains("Active mode: monitor"));
-        assert!(demo.contains("Active mode: demo"));
-        assert!(demo.contains("Offline demo"));
-    }
-}
+mod tests;
