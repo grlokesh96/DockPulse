@@ -43,6 +43,7 @@ pub enum Panel {
     Details,
     Logs,
     Diagnostics,
+    Incidents,
 }
 
 impl Panel {
@@ -51,16 +52,18 @@ impl Panel {
             Self::Containers => Self::Details,
             Self::Details => Self::Logs,
             Self::Logs => Self::Diagnostics,
-            Self::Diagnostics => Self::Containers,
+            Self::Diagnostics => Self::Incidents,
+            Self::Incidents => Self::Containers,
         }
     }
 
     pub const fn prev(self) -> Self {
         match self {
-            Self::Containers => Self::Diagnostics,
+            Self::Containers => Self::Incidents,
             Self::Details => Self::Containers,
             Self::Logs => Self::Details,
             Self::Diagnostics => Self::Logs,
+            Self::Incidents => Self::Diagnostics,
         }
     }
 }
@@ -113,6 +116,11 @@ pub struct UiState {
     pub log_frozen_len: usize,
     /// Position within the matched-lines list for n/N navigation.
     pub log_match_pos: usize,
+    /// Diagnostics panel: expanded evidence (`E`) and scroll offset.
+    pub diag_expanded: bool,
+    pub diag_scroll: usize,
+    /// Incident timeline: lines scrolled up from the newest entry.
+    pub incident_scroll: usize,
     /// Last known terminal size (set by Resize); mouse hit-testing and
     /// layout-sensitive behaviour need it.
     pub width: u16,
@@ -137,6 +145,9 @@ impl UiState {
             log_frozen: false,
             log_frozen_len: 0,
             log_match_pos: 0,
+            diag_expanded: false,
+            diag_scroll: 0,
+            incident_scroll: 0,
             width: 80,
             height: 24,
         }
@@ -453,6 +464,12 @@ impl ContainerTable {
 
     pub fn visible_rows(&self) -> impl Iterator<Item = &ContainerRow> + '_ {
         self.visible.iter().map(|&i| &self.rows[i])
+    }
+
+    /// Every tracked row, regardless of filter visibility (diagnostics
+    /// presence, stale marking).
+    pub fn all_rows(&self) -> impl Iterator<Item = &ContainerRow> + '_ {
+        self.rows.iter()
     }
 
     pub fn selected(&self) -> Option<&ContainerRow> {
@@ -807,7 +824,18 @@ pub struct AppState {
     pub ui: UiState,
     pub containers: ContainerTable,
     pub logs: LogStore,
-    pub findings: Vec<Finding>,
+    /// Diagnostics configuration (Phase 05); copied from `Settings`.
+    pub diag_config: crate::config::DiagConfig,
+    /// The pure diagnostics engine (trackers + open findings + timeline).
+    pub diag: crate::diag::DiagEngine,
+    /// Samples/events buffered since the last diagnostics evaluation.
+    pub diag_pending_events: Vec<crate::engine::LifecycleEvent>,
+    pub diag_host_pending: Vec<crate::diag::HostFeed>,
+    pub diag_container_pending: Vec<(ContainerId, crate::diag::ContainerSample)>,
+    /// Reducer tick counter driving the every-5th-tick evaluation cadence,
+    /// and the number of evaluations performed (test/observability).
+    pub diag_tick_count: u64,
+    pub diag_evals: u64,
     pub host: HostSample,
     pub history: HostHistory,
     pub host_counters: DropCounters,
@@ -872,7 +900,13 @@ impl AppState {
             ui: UiState::new(settings.theme, settings.ascii),
             containers: ContainerTable::default(),
             logs: LogStore::with_limits(settings.log_limits),
-            findings: Vec::new(),
+            diag_config: settings.diag.clone(),
+            diag: crate::diag::DiagEngine::new(),
+            diag_pending_events: Vec::new(),
+            diag_host_pending: Vec::new(),
+            diag_container_pending: Vec::new(),
+            diag_tick_count: 0,
+            diag_evals: 0,
             host: HostSample::default(),
             history: HostHistory::with_capacity(settings.history_samples),
             host_counters: DropCounters::default(),

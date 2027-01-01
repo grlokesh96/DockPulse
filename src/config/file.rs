@@ -46,6 +46,14 @@ pub struct LogsFile {
 pub struct DiagFile {
     pub enabled: Option<bool>,
     pub enabled_rules: Option<Vec<String>>,
+    pub eval_interval_ms: Option<u64>,
+    pub cpu_saturation_pct: Option<f32>,
+    pub cpu_recovery_pct: Option<f32>,
+    pub leak_growth_pct: Option<f32>,
+    pub underutilized_cpu_pct: Option<f32>,
+    pub underutilized_mem_pct: Option<f32>,
+    pub trackers_max: Option<usize>,
+    pub timeline_max: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

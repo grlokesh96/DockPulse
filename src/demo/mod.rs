@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::app::state::{
-    ContainerId, ContainerRow, ContainerState, Finding, Health, LogLine, Severity, Trend,
+    ContainerId, ContainerRow, ContainerState, Health, LogLine, Severity, Trend,
 };
 use crate::engine::LogStreamKind;
 use crate::metrics::HostSample;
@@ -54,7 +54,10 @@ fn snapshot_at(t: u64) -> Snapshot {
         host: host_at(t),
         containers: vec![api_at(t), db_at(t), proxy_at(t)],
         logs: logs_at(t),
-        findings: findings_at(t),
+        // Findings are no longer scripted here: the diagnostics engine
+        // derives them from these very samples through the reducer
+        // (Phase 05), exactly as in live mode.
+        findings: Vec::new(),
     }
 }
 
@@ -141,7 +144,12 @@ fn api_started_at(t: u64) -> u64 {
 
 fn api_at(t: u64) -> ContainerRow {
     let killed = (510..515).contains(&t);
-    let restarts = if t < 515 {
+    // One early restart at 60 s (long before the incident), then the two
+    // crash-loop restarts at 515 s / 540 s: three restart deltas inside
+    // 600 s by 540 s, which is what D006 counts (Phase 05).
+    let restarts = if t < 60 {
+        0
+    } else if t < 515 {
         1
     } else if t < 540 {
         2
@@ -358,50 +366,6 @@ fn logs_at(t: u64) -> Vec<LogLine> {
     }
 }
 
-/// Open findings at `t`. Closed findings are removed, which is how recovery shows.
-fn findings_at(t: u64) -> Vec<Finding> {
-    let finding = |id: &'static str, severity: Severity, evidence: &str| Finding {
-        id,
-        severity,
-        subject: Arc::from("api"),
-        evidence: Arc::from(evidence),
-    };
-    let mut open = Vec::new();
-    if (360..550).contains(&t) {
-        if t < 440 {
-            open.push(finding(
-                "D004",
-                Severity::Info,
-                "suspected leak: +1.2% per 10s",
-            ));
-        } else {
-            open.push(finding(
-                "D004",
-                Severity::Warn,
-                "growth observed, 88% of limit",
-            ));
-        }
-    }
-    if (440..550).contains(&t) {
-        open.push(finding(
-            "D003",
-            Severity::Warn,
-            "memory pressure 88-97% of limit",
-        ));
-    }
-    if (510..600).contains(&t) {
-        open.push(finding(
-            "D005",
-            Severity::Crit,
-            "confirmed OOM kill (oom_killed)",
-        ));
-    }
-    if (545..600).contains(&t) {
-        open.push(finding("D006", Severity::Warn, "2 restarts in 40s"));
-    }
-    open
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,8 +398,9 @@ mod tests {
     }
 
     #[test]
-    fn restart_count_goes_from_one_to_three() {
-        assert_eq!(api_at(0).restarts, 1);
+    fn restart_count_rises_across_the_scenario() {
+        assert_eq!(api_at(0).restarts, 0);
+        assert_eq!(api_at(60).restarts, 1);
         assert_eq!(api_at(515).restarts, 2);
         assert_eq!(api_at(540).restarts, 3);
         assert_eq!(api_at(540).uptime_ms, Some(0));
@@ -448,18 +413,8 @@ mod tests {
         assert_eq!(api_at(700).mem_used, Some(180 * MIB));
     }
 
-    #[test]
-    fn findings_open_in_the_documented_order() {
-        assert!(
-            findings_at(100).is_empty(),
-            "normal operation has no findings"
-        );
-        assert_eq!(findings_at(360)[0].id, "D004");
-        assert!(findings_at(440).iter().any(|f| f.id == "D003"));
-        assert!(findings_at(510).iter().any(|f| f.id == "D005"));
-        assert!(findings_at(545).iter().any(|f| f.id == "D006"));
-        assert!(findings_at(700).is_empty(), "findings close after recovery");
-    }
+    // Open-finding assertions now live in `tests/diag_scenario.rs`, which
+    // drives this script through the reducer and diagnostics engine.
 
     #[test]
     fn percentages_stay_in_range() {

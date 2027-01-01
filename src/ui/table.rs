@@ -4,6 +4,8 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Rect},
+    style::Style,
+    text::{Line, Span},
     widgets::{Cell, Paragraph, Row, Table, TableState},
 };
 
@@ -166,9 +168,10 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
                 ))
                 .style(theme.header)]))
             }
-            TableLine::Row(idx) => table
-                .row_at(*idx)
-                .map(|row| Row::new(cells_for(row, full, wide, theme))),
+            TableLine::Row(idx) => table.row_at(*idx).map(|row| {
+                let worst = state.diag.worst_open_for(&row.id);
+                Row::new(cells_for(row, worst, full, wide, theme))
+            }),
         })
         .collect();
 
@@ -182,7 +185,13 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
     frame.render_stateful_widget(widget, area, &mut state_table);
 }
 
-fn cells_for(row: &ContainerRow, full: bool, wide: bool, theme: &Theme) -> Vec<Cell<'static>> {
+fn cells_for(
+    row: &ContainerRow,
+    worst_open: Option<crate::diag::Severity>,
+    full: bool,
+    wide: bool,
+    theme: &Theme,
+) -> Vec<Cell<'static>> {
     let name = if row.needs_attention() {
         format!("{} {}", row.name, theme.glyphs.attention)
     } else {
@@ -200,10 +209,17 @@ fn cells_for(row: &ContainerRow, full: bool, wide: bool, theme: &Theme) -> Vec<C
         _ => row.state.label().to_owned(),
     };
     let mem_pct = format::percent(row.mem_pct());
-    let name_cell = if row.stale {
-        Cell::from(name).style(theme.dim)
-    } else {
-        Cell::from(name)
+    // Worst-open diagnostic severity glyph prefixes the name (glyphs are
+    // retained in no-color mode; only styling changes).
+    let name_cell = {
+        let name_style = if row.stale { theme.dim } else { Style::default() };
+        let mut spans = Vec::new();
+        if let Some(severity) = worst_open {
+            let (glyph, _, style) = crate::ui::diagnostics::severity_parts(theme, severity);
+            spans.push(Span::styled(format!("{glyph} "), style));
+        }
+        spans.push(Span::styled(name, name_style));
+        Cell::from(Line::from(spans))
     };
     let mut cells = vec![name_cell];
     if full {

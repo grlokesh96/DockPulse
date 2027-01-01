@@ -184,6 +184,9 @@ pub fn apply_engine_stats(
         row.stats_epoch = epoch;
         row.stale = false;
         changed = true;
+        // Diagnostics observe the post-merge row at stats cadence.
+        let sample_row = row.clone();
+        super::buffer_container_sample(state, &sample_row, at_ms);
     }
     if changed {
         Changed::REDRAW
@@ -203,6 +206,10 @@ pub fn apply_engine_events(
     if state.mode == crate::cli::Mode::Demo || !epoch_current(state, epoch) {
         return Changed::NONE;
     }
+    // Diagnostics react to lifecycle evidence immediately (not on the
+    // 5-tick cadence): buffer the raw events for the engine.
+    state.diag_pending_events.extend(events.iter().cloned());
+    let had_events = !events.is_empty();
     let mut changed = false;
     for event in events {
         match event.action {
@@ -250,6 +257,9 @@ pub fn apply_engine_events(
             }
             _ => {}
         }
+    }
+    if had_events {
+        changed |= super::run_diag_eval(state);
     }
     if changed {
         Changed::REDRAW

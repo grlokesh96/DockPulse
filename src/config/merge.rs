@@ -32,6 +32,14 @@ pub struct Layer {
     pub logs_max_line_bytes: Option<usize>,
     pub diag_enabled: Option<bool>,
     pub diag_enabled_rules: Option<Vec<String>>,
+    pub diag_eval_interval_ms: Option<u64>,
+    pub diag_cpu_saturation_pct: Option<f32>,
+    pub diag_cpu_recovery_pct: Option<f32>,
+    pub diag_leak_growth_pct: Option<f32>,
+    pub diag_underutilized_cpu_pct: Option<f32>,
+    pub diag_underutilized_mem_pct: Option<f32>,
+    pub diag_trackers_max: Option<usize>,
+    pub diag_timeline_max: Option<usize>,
     pub record_default_duration_secs: Option<u64>,
     pub record_max_bytes: Option<u64>,
     pub record_stats_every_ms: Option<u64>,
@@ -60,6 +68,14 @@ impl Layer {
             logs_max_line_bytes: logs.max_line_bytes,
             diag_enabled: file.diag.as_ref().and_then(|d| d.enabled),
             diag_enabled_rules: file.diag.as_ref().and_then(|d| d.enabled_rules.clone()),
+            diag_eval_interval_ms: file.diag.as_ref().and_then(|d| d.eval_interval_ms),
+            diag_cpu_saturation_pct: file.diag.as_ref().and_then(|d| d.cpu_saturation_pct),
+            diag_cpu_recovery_pct: file.diag.as_ref().and_then(|d| d.cpu_recovery_pct),
+            diag_leak_growth_pct: file.diag.as_ref().and_then(|d| d.leak_growth_pct),
+            diag_underutilized_cpu_pct: file.diag.as_ref().and_then(|d| d.underutilized_cpu_pct),
+            diag_underutilized_mem_pct: file.diag.as_ref().and_then(|d| d.underutilized_mem_pct),
+            diag_trackers_max: file.diag.as_ref().and_then(|d| d.trackers_max),
+            diag_timeline_max: file.diag.as_ref().and_then(|d| d.timeline_max),
             record_default_duration_secs: file
                 .record
                 .as_ref()
@@ -110,6 +126,26 @@ fn clamp<T: PartialOrd + Copy + std::fmt::Debug>(
     } else {
         value
     }
+}
+
+/// Percent clamp: non-finite input (TOML `nan`/`inf` literals) falls back
+/// to the default with a warning instead of poisoning comparisons.
+fn clamp_pct(
+    value: f32,
+    default: f32,
+    min: f32,
+    max: f32,
+    field: &str,
+    warnings: &mut Vec<Warning>,
+) -> f32 {
+    if !value.is_finite() {
+        warnings.push(Warning {
+            field: field.to_owned(),
+            message: format!("not a finite number; using default {default}"),
+        });
+        return default;
+    }
+    clamp(value, min, max, field, warnings)
 }
 
 /// Picks a retention limit: an explicit zero is a hard error (a zero-line
@@ -230,6 +266,74 @@ pub fn resolve(
         .map(|r| r.trim().to_owned())
         .filter(|r| !r.is_empty())
         .collect();
+    let diag = DiagConfig {
+        enabled: diag_enabled,
+        enabled_rules: diag_rules,
+        eval_interval_ms: clamp(
+            pick(&layers, |l| l.diag_eval_interval_ms).unwrap_or(defaults.diag.eval_interval_ms),
+            1_000,
+            60_000,
+            "diag.eval_interval_ms",
+            &mut warnings,
+        ),
+        cpu_saturation_pct: clamp_pct(
+            pick(&layers, |l| l.diag_cpu_saturation_pct)
+                .unwrap_or(defaults.diag.cpu_saturation_pct),
+            defaults.diag.cpu_saturation_pct,
+            0.0,
+            100.0,
+            "diag.cpu_saturation_pct",
+            &mut warnings,
+        ),
+        cpu_recovery_pct: clamp_pct(
+            pick(&layers, |l| l.diag_cpu_recovery_pct).unwrap_or(defaults.diag.cpu_recovery_pct),
+            defaults.diag.cpu_recovery_pct,
+            0.0,
+            100.0,
+            "diag.cpu_recovery_pct",
+            &mut warnings,
+        ),
+        leak_growth_pct: clamp_pct(
+            pick(&layers, |l| l.diag_leak_growth_pct).unwrap_or(defaults.diag.leak_growth_pct),
+            defaults.diag.leak_growth_pct,
+            0.0,
+            1_000.0,
+            "diag.leak_growth_pct",
+            &mut warnings,
+        ),
+        underutilized_cpu_pct: clamp_pct(
+            pick(&layers, |l| l.diag_underutilized_cpu_pct)
+                .unwrap_or(defaults.diag.underutilized_cpu_pct),
+            defaults.diag.underutilized_cpu_pct,
+            0.0,
+            100.0,
+            "diag.underutilized_cpu_pct",
+            &mut warnings,
+        ),
+        underutilized_mem_pct: clamp_pct(
+            pick(&layers, |l| l.diag_underutilized_mem_pct)
+                .unwrap_or(defaults.diag.underutilized_mem_pct),
+            defaults.diag.underutilized_mem_pct,
+            0.0,
+            100.0,
+            "diag.underutilized_mem_pct",
+            &mut warnings,
+        ),
+        trackers_max: clamp(
+            pick(&layers, |l| l.diag_trackers_max).unwrap_or(defaults.diag.trackers_max),
+            1,
+            512,
+            "diag.trackers_max",
+            &mut warnings,
+        ),
+        timeline_max: clamp(
+            pick(&layers, |l| l.diag_timeline_max).unwrap_or(defaults.diag.timeline_max),
+            1,
+            100_000,
+            "diag.timeline_max",
+            &mut warnings,
+        ),
+    };
 
     let record = RecordConfig {
         default_duration_secs: clamp(
@@ -277,10 +381,7 @@ pub fn resolve(
                 max_bytes,
                 max_line_bytes,
             },
-            diag: DiagConfig {
-                enabled: diag_enabled,
-                enabled_rules: diag_rules,
-            },
+            diag,
             record,
         },
         warnings,

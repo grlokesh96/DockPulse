@@ -11,10 +11,13 @@ use std::sync::Arc;
 
 use super::{
     event::{AppEvent, Changed},
-    state::{AppState, FINDING_CAP, NOTICE_TTL_MS, Overlay, Severity},
+    state::{
+        AppState, ContainerRow, ContainerState, Health, NOTICE_TTL_MS, Overlay, Severity,
+    },
 };
 use crate::{
     cli::Mode,
+    diag::{ContainerFeed, ContainerSample, DiagInputs, HealthObs, HostFeed, MountSample},
     metrics::{HostSample, history::HostHistory, source::HostError},
     replay::{Player, Snapshot},
     sanitize,
@@ -105,6 +108,11 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
         Action::FocusDetails => ui::focus(state, Panel::Details),
         Action::FocusLogs => ui::focus(state, Panel::Logs),
         Action::FocusDiagnostics => ui::focus(state, Panel::Diagnostics),
+        Action::FocusIncidents => ui::focus(state, Panel::Incidents),
+        Action::ToggleDiagExpanded => {
+            state.ui.diag_expanded = !state.ui.diag_expanded;
+            Changed::REDRAW
+        }
         Action::Enter => {
             if state.ui.log_search_input.is_some() {
                 logs::submit_search(state)
@@ -216,10 +224,101 @@ fn tick(state: &mut AppState, now: u64) -> Changed {
     redraw |= stale_host_notice(state, now);
     redraw |= stale_engine_notice(state, now);
     redraw |= playback_tick(state, dt);
+    // Diagnostics evaluate every fifth tick (and immediately on lifecycle
+    // events, in `apply_engine_events`).
+    state.diag_tick_count += 1;
+    if state.diag_tick_count % 5 == 0 {
+        redraw |= run_diag_eval(state);
+    }
     Changed {
         redraw,
         effects: Vec::new(),
     }
+}
+
+/// Builds [`DiagInputs`] from buffered samples/events plus current rows,
+/// runs the pure engine once, and reports whether anything changed.
+pub(crate) fn run_diag_eval(state: &mut AppState) -> bool {
+    let now = state.now;
+    let mut inputs = DiagInputs {
+        host: std::mem::take(&mut state.diag_host_pending),
+        events: std::mem::take(&mut state.diag_pending_events),
+        containers: Vec::new(),
+    };
+    for row in state.containers.all_rows() {
+        inputs.containers.push(ContainerFeed {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            samples: Vec::new(),
+            present_running: row.state == ContainerState::Running,
+        });
+    }
+    let pending = std::mem::take(&mut state.diag_container_pending);
+    for (id, sample) in pending {
+        if let Some(feed) = inputs.containers.iter_mut().find(|f| f.id == id) {
+            feed.samples.push(sample);
+        }
+    }
+    let deltas = state.diag.evaluate(&inputs, &state.diag_config, now);
+    state.diag_evals += 1;
+    !deltas.is_empty()
+}
+
+/// Buffers one container sample (built from the post-merge row) for the
+/// next diagnostics evaluation. Bounded: oldest samples drop first.
+pub(crate) fn buffer_container_sample(state: &mut AppState, row: &ContainerRow, at_ms: u64) {
+    const CAP: usize = 16_384;
+    if state.diag_container_pending.len() >= CAP {
+        state.diag_container_pending.drain(..1_024);
+    }
+    state.diag_container_pending.push((
+        row.id.clone(),
+        ContainerSample {
+            at_ms,
+            cpu_pct: row.cpu_pct,
+            mem_pct: row.mem_pct(),
+            mem_used: row.mem_used,
+            mem_limit: row.mem_limit,
+            restarts: Some(u64::from(row.restarts)),
+            health: match row.health {
+                Health::Healthy => HealthObs::Healthy,
+                Health::Unhealthy => HealthObs::Unhealthy,
+                Health::Starting => HealthObs::Starting,
+                _ => HealthObs::Unknown,
+            },
+            running: matches!(
+                row.state,
+                ContainerState::Running | ContainerState::Restarting
+            ),
+            exited: matches!(row.state, ContainerState::Exited | ContainerState::Dead),
+            exit_code: row.exit_code,
+            oom_killed: row.oom_killed,
+            stale: row.stale,
+        },
+    ));
+}
+
+/// Buffers one host sample (CPU + per-mount usage) for diagnostics.
+/// A mount with no total reports `used_pct: None` (unknown, not zero).
+pub(crate) fn buffer_host_feed(state: &mut AppState, host: &HostSample, at_ms: u64) {
+    const CAP: usize = 4_096;
+    if state.diag_host_pending.len() >= CAP {
+        state.diag_host_pending.drain(..256);
+    }
+    state.diag_host_pending.push(HostFeed {
+        at_ms,
+        cpu_pct: host.cpu_pct,
+        mounts: host
+            .mounts
+            .iter()
+            .map(|m| MountSample {
+                mount_point: m.mount_point.clone(),
+                name: m.name.clone(),
+                used_pct: (m.total > 0).then_some(m.used_pct),
+            })
+            .collect(),
+        stale: false,
+    });
 }
 
 /// A live host that stopped delivering (collector alive but channel quiet)
@@ -286,6 +385,8 @@ fn apply_host_sample(state: &mut AppState, sample: Arc<HostSample>) -> Changed {
     state.host_error_notice_shown = false;
     state.host_stale_notice_shown = false;
     state.host = clean;
+    let host = state.host.clone();
+    buffer_host_feed(state, &host, stamp);
     Changed::REDRAW
 }
 
@@ -344,13 +445,18 @@ pub fn rebuild_from_replay_if_demo(state: &mut AppState) {
 }
 
 /// Rebuilds host history, logs and findings from the start of the script up to the playhead.
+/// Diagnostics re-derive from the replayed samples (engine state resets,
+/// then the same snapshots feed it again up to the playhead).
 pub(crate) fn rebuild_from_replay(state: &mut AppState) {
     with_replay(state, |player, state| {
         state.history = HostHistory::new();
         state.host_last_ok = None;
         state.host_counters = super::state::DropCounters::default();
         state.logs.clear();
-        state.findings.clear();
+        state.diag.reset();
+        state.diag_pending_events.clear();
+        state.diag_host_pending.clear();
+        state.diag_container_pending.clear();
         match player.current_index() {
             Some(last) => {
                 for event in &player.events()[..=last] {
@@ -363,12 +469,17 @@ pub(crate) fn rebuild_from_replay(state: &mut AppState) {
 }
 
 /// Applies one absolute snapshot. Every string from the script is sanitized here.
+/// Snapshot-carried findings are ignored: the diagnostics engine derives
+/// findings from the same samples/events through the reducer (Phase 05).
 pub(crate) fn apply_snapshot(state: &mut AppState, snapshot: &Snapshot) {
     state.host = sanitize::sanitize_host(&snapshot.host);
     state.history.push(&snapshot.host);
-    if snapshot.host.at_ms > 0 {
+    let stamp = if snapshot.host.at_ms > 0 {
         state.host_last_ok = Some(snapshot.host.at_ms);
-    }
+        snapshot.host.at_ms
+    } else {
+        state.now
+    };
     state.containers.reconcile(
         snapshot
             .containers
@@ -381,10 +492,11 @@ pub(crate) fn apply_snapshot(state: &mut AppState, snapshot: &Snapshot) {
         state.logs.push_line(line.clone());
     }
     logs::recompute_visible(state);
-    state.findings = snapshot
-        .findings
-        .iter()
-        .take(FINDING_CAP)
-        .map(sanitize::sanitize_finding)
-        .collect();
+    // Feed diagnostics with this snapshot's samples (sanitized rows/host).
+    let host = state.host.clone();
+    buffer_host_feed(state, &host, stamp);
+    let rows: Vec<ContainerRow> = state.containers.all_rows().cloned().collect();
+    for row in &rows {
+        buffer_container_sample(state, row, stamp);
+    }
 }

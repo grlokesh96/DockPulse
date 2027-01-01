@@ -99,7 +99,7 @@ enum Commands {
 
 /// Resolved runtime settings. Built from the CLI plus an environment lookup, so
 /// resolution is testable without touching the process environment.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub mode: Mode,
     pub theme: ThemeKind,

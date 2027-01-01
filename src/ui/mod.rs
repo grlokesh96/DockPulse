@@ -1,10 +1,12 @@
 //! Rendering. `render` reads `&AppState` and never mutates it.
 
 pub mod details;
+pub mod diagnostics;
 pub mod footer;
 pub mod format;
 pub mod header;
 pub mod host;
+pub mod incidents;
 pub mod keys;
 pub mod layout;
 pub mod logs;
@@ -59,10 +61,17 @@ fn dashboard(frame: &mut Frame<'_>, spec: &LayoutSpec, state: &AppState, theme: 
     host::render(frame, areas.host, state, theme);
 
     let focus = state.ui.focus;
+    // Diagnostics/incidents take the table's place while focused (all sizes).
+    let diag_focus = matches!(focus, Panel::Diagnostics | Panel::Incidents);
     // Compact terminals show one panel at a time: the focused detail view takes the table's place.
     let compact_detail =
         spec.class == SizeClass::Compact && matches!(focus, Panel::Details | Panel::Logs);
-    if compact_detail {
+    if diag_focus {
+        match focus {
+            Panel::Diagnostics => diagnostics::render(frame, areas.table, state, theme),
+            _ => incidents::render(frame, areas.table, state, theme),
+        }
+    } else if compact_detail {
         match focus {
             Panel::Logs => logs::render(frame, areas.table, state, theme),
             _ => details::render_details(frame, areas.table, state, theme),
@@ -87,7 +96,7 @@ fn dashboard(frame: &mut Frame<'_>, spec: &LayoutSpec, state: &AppState, theme: 
     }
 
     if non_empty(areas.diagnostics) {
-        details::render_diagnostics(frame, areas.diagnostics, state, theme);
+        diagnostics::render_strip(frame, areas.diagnostics, state, theme);
     }
     footer::render(frame, areas.footer, state, theme);
 }
