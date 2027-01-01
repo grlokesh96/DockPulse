@@ -264,14 +264,15 @@ fn discovery_validates_socket_file_presence() {
     // NOTE: probe file lives under temp_dir(), not a hardcoded "/tmp/…"
     // path — a rooted "/tmp" does not exist on Windows (it resolves to
     // `\tmp` on the current drive), which failed this test in CI there.
-    let unique = std::env::temp_dir().join(format!(
+    let unique_name = format!(
         "dockpulse-sock-check-{}-{}.sock",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
-    ));
+    );
+    let unique = std::env::temp_dir().join(unique_name);
     let unique_str = unique.to_str().expect("temp path is UTF-8");
     assert!(!socket_exists(unique_str), "missing socket is not a candidate");
     std::fs::write(&unique, b"").expect("create probe file");
