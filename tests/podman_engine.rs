@@ -280,6 +280,7 @@ fn discovery_validates_socket_file_presence() {
     let _ = std::fs::remove_file(&unique);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn unavailable_podman_socket_is_an_actionable_error() {
     let source = EngineSource::Fixed(Ok(Endpoint::Unix(
@@ -288,14 +289,25 @@ async fn unavailable_podman_socket_is_an_actionable_error() {
     let result = connect_source(&source).await;
     match result {
         Err(EngineError::Unavailable(_) | EngineError::Forbidden(_)) => {}
-        // On non-Unix platforms a Unix endpoint is rejected up front as
-        // incompatible ("unix sockets are not available on this
-        // platform") — that is the actionable outcome there, and the
-        // production mapping is deliberate (see engine::docker).
-        #[cfg(not(unix))]
-        Err(EngineError::Incompatible(_)) => {}
         Err(other) => panic!("expected reachability error, got {other:?}"),
         Ok(_) => panic!("a nonexistent socket must not connect"),
+    }
+}
+
+/// On non-Unix platforms a Unix endpoint is rejected up front as
+/// incompatible ("unix sockets are not available on this platform") —
+/// that is the actionable outcome there, and the production mapping
+/// is deliberate (see `engine::docker::connect_raw`).
+#[cfg(not(unix))]
+#[tokio::test]
+async fn unavailable_unix_endpoint_is_incompatible_off_unix() {
+    let source = EngineSource::Fixed(Ok(Endpoint::Unix(
+        "/nonexistent/dockpulse/podman.sock".into(),
+    )));
+    match connect_source(&source).await {
+        Err(EngineError::Incompatible(_)) => {}
+        Err(other) => panic!("expected Incompatible, got {other:?}"),
+        Ok(_) => panic!("a Unix endpoint must not connect off Unix"),
     }
 }
 
