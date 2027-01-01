@@ -36,3 +36,24 @@ jobs:
         run: cargo check --locked --all-targets
       - name: Tests on MSRV (locked)
         run: cargo test --locked
+
+  # TEMPORARY (reverted before merge): surface the `cargo fmt --check`
+  # diff as a workflow annotation so it can be read back via the API
+  # (the authoring sandbox has no rustfmt and cannot download job logs).
+  fmt-debug:
+    name: fmt debug (temporary)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust (stable, rustfmt)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: rustfmt
+      - name: Formatting check (surface diff)
+        shell: bash
+        run: |
+          cargo fmt --all -- --check > fmt.diff || true
+          echo "::error title=fmt-diff::$(base64 -w0 fmt.diff)"
+          test ! -s fmt.diff
