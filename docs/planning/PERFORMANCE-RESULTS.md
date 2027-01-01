@@ -277,3 +277,18 @@ Verified by code inspection against the running tests (511 passed /
   full test suite are the static evidence available.
 - Disk was 92 % full; profile-matrix builds were serialized with
   `cargo clean --release` between variants (no measurement impact).
+
+**Live-verification update (issue #25):** the engine-ready leg was
+structurally unmeasurable — the first-frame line printed before the
+first inventory could arrive, and demo/replay dispatch inventory
+through the replay path (no engine connection happens there, so `-`
+is correct for them). `note_engine_ready` now emits a second
+`startup_timing engine_ready_ms=… total_ms=…` line when the first
+live inventory lands after the first frame. `tests/live_engine.rs`
+was broadened from a direct-connect ping to discovery-level
+ping/list/inspect/stats with a loud-skip when no engine answers
+(hard failure under `DOCKPULSE_LIVE_EXPECT=1`), and
+`scripts/verify-live.sh` runs the whole checklist on a daemon
+machine. The actual live run (NUMERIC engine-ready leg, live-engine
+test green against Docker/Podman) is still pending such a machine;
+nothing here claims it has happened.
