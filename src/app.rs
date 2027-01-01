@@ -89,8 +89,29 @@ fn note_terminal_ready() {
 }
 
 fn note_engine_ready(event: &AppEvent) {
-    if matches!(event, AppEvent::EngineInventory { .. }) {
-        let _ = ENGINE_READY.set(std::time::Instant::now());
+    if !matches!(event, AppEvent::EngineInventory { .. }) {
+        return;
+    }
+    if ENGINE_READY.set(std::time::Instant::now()).is_err() {
+        return;
+    }
+    // Usual live case: the first inventory lands *after* the
+    // first-frame line already printed (collector round-trip beats
+    // the first draw), so the engine-ready leg would show as `-`.
+    // Emit it as a second line instead (issue #25) — still one-shot,
+    // still stderr-only, only when timing output is enabled.
+    if !STARTUP_TIMING_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if !STARTUP_PRINTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(start) = PROCESS_START.get() {
+        let ready_ms = ENGINE_READY.get().map_or(0, |t| t.duration_since(*start).as_millis());
+        eprintln!(
+            "startup_timing engine_ready_ms={ready_ms} total_ms={}",
+            start.elapsed().as_millis()
+        );
     }
 }
 
