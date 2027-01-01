@@ -3,7 +3,7 @@
 use crate::{
     app::{
         event::Changed,
-        state::{AppState, FILTER_INPUT_CAP, Filter, Severity},
+        state::{AppState, ContainerState, FILTER_INPUT_CAP, Filter, Overlay, Severity},
     },
     ui::keys::Action,
 };
@@ -111,6 +111,142 @@ pub fn cancel_filter(state: &mut AppState) -> Changed {
     Changed::REDRAW
 }
 
+/// Rows in the filter menu (`f`): hide-stopped toggle, lifecycle state cycle.
+pub const FILTER_MENU_ROWS: u8 = 2;
+
+/// `]` / `[`: jump between compose groups.
+pub fn next_group(state: &mut AppState) -> Changed {
+    state.containers.select_next_group();
+    Changed::REDRAW
+}
+
+pub fn prev_group(state: &mut AppState) -> Changed {
+    state.containers.select_prev_group();
+    Changed::REDRAW
+}
+
+/// `z`: collapse/expand the selected row's compose group.
+pub fn toggle_group_collapse(state: &mut AppState) -> Changed {
+    match state.containers.toggle_group_collapse() {
+        Some((project, collapsed)) => {
+            state.notify(
+                if collapsed {
+                    format!("collapsed group {project}")
+                } else {
+                    format!("expanded group {project}")
+                },
+                Severity::Info,
+            );
+            Changed::REDRAW
+        }
+        None => Changed::NONE,
+    }
+}
+
+/// Opens the `f` filter menu seeded from the applied filter. Edits are a
+/// draft on the overlay until Enter applies them.
+pub fn open_filter_menu(state: &mut AppState) -> Changed {
+    let filter = state.containers.filter();
+    state.ui.overlay = Some(Overlay::Filter {
+        cursor: 0,
+        hide_stopped: filter.hide_stopped,
+        state: filter.state,
+    });
+    Changed::REDRAW
+}
+
+/// Menu cursor movement (routed from `navigate` while the menu is open).
+pub fn filter_menu_nav(state: &mut AppState, action: Action) -> Changed {
+    let Some(Overlay::Filter {
+        cursor,
+        hide_stopped,
+        state: want,
+    }) = state.ui.overlay
+    else {
+        return Changed::NONE;
+    };
+    let next = match action {
+        Action::Down | Action::PageDown | Action::Bottom => {
+            (cursor + 1).min(FILTER_MENU_ROWS - 1)
+        }
+        Action::Up | Action::PageUp | Action::Top => cursor.saturating_sub(1),
+        _ => cursor,
+    };
+    if next == cursor {
+        return Changed::NONE;
+    }
+    state.ui.overlay = Some(Overlay::Filter {
+        cursor: next,
+        hide_stopped,
+        state: want,
+    });
+    Changed::REDRAW
+}
+
+/// State choices in cycle order (`Any` first, then lifecycle states).
+const MENU_STATES: [Option<ContainerState>; 11] = [
+    None,
+    Some(ContainerState::Running),
+    Some(ContainerState::Restarting),
+    Some(ContainerState::Paused),
+    Some(ContainerState::Exited),
+    Some(ContainerState::Created),
+    Some(ContainerState::Dead),
+    Some(ContainerState::Starting),
+    Some(ContainerState::Stopping),
+    Some(ContainerState::Removing),
+    Some(ContainerState::Unknown),
+];
+
+/// Space/Right/Left in the filter menu: toggle the row or cycle its value.
+pub fn filter_menu_cycle(state: &mut AppState, forward: bool) -> Changed {
+    let Some(Overlay::Filter {
+        cursor,
+        hide_stopped,
+        state: want,
+    }) = state.ui.overlay
+    else {
+        return Changed::NONE;
+    };
+    let (hide_stopped, want) = match cursor {
+        0 => (!hide_stopped, want),
+        _ => {
+            let pos = MENU_STATES.iter().position(|s| *s == want).unwrap_or(0);
+            let len = MENU_STATES.len();
+            let next = if forward {
+                (pos + 1) % len
+            } else {
+                (pos + len - 1) % len
+            };
+            (hide_stopped, MENU_STATES[next])
+        }
+    };
+    state.ui.overlay = Some(Overlay::Filter {
+        cursor,
+        hide_stopped,
+        state: want,
+    });
+    Changed::REDRAW
+}
+
+/// Enter in the filter menu: apply the draft (text criterion preserved).
+pub fn apply_filter_menu(state: &mut AppState) -> Changed {
+    let Some(Overlay::Filter {
+        hide_stopped,
+        state: want,
+        ..
+    }) = state.ui.overlay
+    else {
+        return Changed::NONE;
+    };
+    let mut filter = state.containers.filter().clone();
+    filter.hide_stopped = hide_stopped;
+    filter.state = want;
+    state.containers.set_filter(filter);
+    state.ui.overlay = None;
+    Changed::REDRAW
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -132,6 +268,12 @@ mod tests {
             alt_screen: true,
             refresh_ms: 1_000,
         docker_host: None,
+        mouse: false,
+        history_samples: 60,
+        log_tail: 200,
+        log_limits: crate::logs::LogLimits::default(),
+        diag: crate::config::DiagConfig::default(),
+        record: crate::config::RecordConfig::default(),
         })
     }
 
@@ -148,6 +290,7 @@ mod tests {
         state.containers.set_filter(Filter {
             text: "keep".into(),
             hide_stopped: false,
+            state: None,
         });
         press(&mut state, KeyCode::Char('/'));
         press(&mut state, KeyCode::Char('x'));

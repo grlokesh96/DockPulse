@@ -61,7 +61,36 @@ pub trait Engine: Send + Sync {
         since_unix_ms: Option<UnixMs>,
         until_unix_ms: UnixMs,
     ) -> EngineFuture<'_, Vec<LifecycleEvent>>;
+
+    /// Follow a container's logs: the last `tail` lines first, then live.
+    /// Chunks are raw payload bytes (multiplexing already removed by the
+    /// adapter); line reassembly, decoding, and sanitization belong to the
+    /// log stream task (`logs::stream`). The default impl is an empty
+    /// stream so test doubles stay valid without log support.
+    fn logs_stream<'a>(&'a self, id: &'a ContainerId, tail: usize) -> LogStream<'a> {
+        let _ = (id, tail);
+        Box::pin(futures_util::stream::empty())
+    }
 }
+
+/// Which output a log chunk came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogStreamKind {
+    Stdout,
+    Stderr,
+}
+
+/// One raw chunk of log payload. Bytes may split lines (and UTF-8
+/// sequences) arbitrarily; reassembly is the consumer's job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogFeedChunk {
+    pub kind: LogStreamKind,
+    pub bytes: Vec<u8>,
+}
+
+/// A boxed, object-safe log stream.
+pub type LogStream<'a> =
+    std::pin::Pin<Box<dyn futures_util::stream::Stream<Item = Result<LogFeedChunk, EngineError>> + Send + 'a>>;
 
 /// Why an engine call failed. Messages are operator-safe by construction:
 /// they never contain socket paths, credentials, environment values, or raw

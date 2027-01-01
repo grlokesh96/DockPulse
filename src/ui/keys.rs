@@ -9,6 +9,8 @@ use crate::app::state::Panel;
 pub struct Context {
     pub overlay: bool,
     pub filter_input: bool,
+    /// Log search prompt open (logs panel `/` search).
+    pub log_input: bool,
     pub focus: Panel,
     pub replay: bool,
 }
@@ -42,8 +44,23 @@ pub enum Action {
     CycleSort,
     ReverseSort,
     StartFilter,
+    StartLogSearch,
+    LogNextMatch,
+    LogPrevMatch,
+    ToggleLogPin,
+    ToggleLogWrap,
+    ToggleLogTimestamps,
+    ToggleLogFreeze,
+    ToggleLogStdout,
+    ToggleLogStderr,
     ToggleStopped,
     ClearFilters,
+    OpenFilterMenu,
+    ToggleGroupCollapse,
+    PrevGroup,
+    NextGroup,
+    /// Space/Right (forward) or Left (backward) in the filter menu.
+    FilterCycle(bool),
     TextInput(char),
     Backspace,
     SeekBy(i64),
@@ -75,6 +92,15 @@ pub const HELP_ROWS: &[(&str, &str)] = &[
     ("d", "focus diagnostics"),
     ("s / S", "cycle sort column / reverse direction"),
     ("/", "filter by name or image (Enter keeps, Esc cancels)"),
+    ("f", "filter menu: hide-stopped and lifecycle state (Enter applies)"),
+    ("z", "collapse/expand the selected compose group"),
+    ("[ / ]", "previous / next compose group"),
+    ("/ in logs", "search log text (case-insensitive); n/N next/prev match"),
+    ("p in logs", "pin/unpin the viewed log container"),
+    ("w in logs", "toggle log line wrapping"),
+    ("T in logs", "toggle daemon timestamps in the gutter"),
+    ("o / e in logs", "toggle stdout / stderr visibility"),
+    ("Space in logs", "freeze/unfreeze the log view"),
     ("a", "show / hide stopped containers"),
     ("x", "clear all filters"),
     ("Space", "demo: play / pause"),
@@ -104,7 +130,7 @@ pub fn action_for(key: KeyEvent, ctx: Context) -> Option<Action> {
         };
     }
 
-    if ctx.filter_input {
+    if ctx.filter_input || ctx.log_input {
         return match key.code {
             KeyCode::Char(c) if plain(&key) => Some(Action::TextInput(c)),
             KeyCode::Backspace => Some(Action::Backspace),
@@ -132,8 +158,28 @@ pub fn action_for(key: KeyEvent, ctx: Context) -> Option<Action> {
             KeyCode::PageUp => Some(Action::PageUp),
             KeyCode::Char('g') | KeyCode::Home => Some(Action::Top),
             KeyCode::Char('G') | KeyCode::End => Some(Action::Bottom),
+            KeyCode::Enter => Some(Action::Enter),
+            KeyCode::Char(' ') | KeyCode::Right => Some(Action::FilterCycle(true)),
+            KeyCode::Left => Some(Action::FilterCycle(false)),
             _ => None,
         };
+    }
+
+    // Logs-panel keys (also active in demo replay over scripted lines).
+    // Space stays with replay playback in demo mode.
+    if ctx.focus == Panel::Logs {
+        match key.code {
+            KeyCode::Char('/') => return Some(Action::StartLogSearch),
+            KeyCode::Char('n') => return Some(Action::LogNextMatch),
+            KeyCode::Char('N') => return Some(Action::LogPrevMatch),
+            KeyCode::Char('p') => return Some(Action::ToggleLogPin),
+            KeyCode::Char('w') => return Some(Action::ToggleLogWrap),
+            KeyCode::Char('T') => return Some(Action::ToggleLogTimestamps),
+            KeyCode::Char('o') => return Some(Action::ToggleLogStdout),
+            KeyCode::Char('e') => return Some(Action::ToggleLogStderr),
+            KeyCode::Char(' ') if !ctx.replay => return Some(Action::ToggleLogFreeze),
+            _ => {}
+        }
     }
 
     if ctx.replay {
@@ -169,6 +215,10 @@ pub fn action_for(key: KeyEvent, ctx: Context) -> Option<Action> {
         KeyCode::Char('/') => Some(Action::StartFilter),
         KeyCode::Char('a') => Some(Action::ToggleStopped),
         KeyCode::Char('x') => Some(Action::ClearFilters),
+        KeyCode::Char('f') => Some(Action::OpenFilterMenu),
+        KeyCode::Char('z') => Some(Action::ToggleGroupCollapse),
+        KeyCode::Char('[') => Some(Action::PrevGroup),
+        KeyCode::Char(']') => Some(Action::NextGroup),
         _ => None,
     }
 }
@@ -180,8 +230,13 @@ mod tests {
     const MAIN: Context = Context {
         overlay: false,
         filter_input: false,
+        log_input: false,
         focus: Panel::Containers,
         replay: false,
+    };
+    const LOGS: Context = Context {
+        focus: Panel::Logs,
+        ..MAIN
     };
     const DEMO: Context = Context {
         replay: true,
@@ -245,9 +300,31 @@ mod tests {
             (key(KeyCode::Char('S')), MAIN, Some(Action::ReverseSort)),
             (key(KeyCode::Char('/')), MAIN, Some(Action::StartFilter)),
             (key(KeyCode::Char('a')), MAIN, Some(Action::ToggleStopped)),
+            (key(KeyCode::Char('f')), MAIN, Some(Action::OpenFilterMenu)),
+            (key(KeyCode::Char('z')), MAIN, Some(Action::ToggleGroupCollapse)),
+            (key(KeyCode::Char('[')), MAIN, Some(Action::PrevGroup)),
+            (key(KeyCode::Char(']')), MAIN, Some(Action::NextGroup)),
+            (key(KeyCode::Enter), OVERLAY, Some(Action::Enter)),
+            (key(KeyCode::Char(' ')), OVERLAY, Some(Action::FilterCycle(true))),
+            (key(KeyCode::Right), OVERLAY, Some(Action::FilterCycle(true))),
+            (key(KeyCode::Left), OVERLAY, Some(Action::FilterCycle(false))),
             (key(KeyCode::Char('x')), MAIN, Some(Action::ClearFilters)),
             (key(KeyCode::Char(' ')), MAIN, None),
             (key(KeyCode::Char(' ')), DEMO, Some(Action::TogglePlayback)),
+            // Logs-panel bindings (Phase 04): only while Logs is focused.
+            (key(KeyCode::Char('/')), LOGS, Some(Action::StartLogSearch)),
+            (key(KeyCode::Char('n')), LOGS, Some(Action::LogNextMatch)),
+            (key(KeyCode::Char('N')), LOGS, Some(Action::LogPrevMatch)),
+            (key(KeyCode::Char('p')), LOGS, Some(Action::ToggleLogPin)),
+            (key(KeyCode::Char('w')), LOGS, Some(Action::ToggleLogWrap)),
+            (key(KeyCode::Char('T')), LOGS, Some(Action::ToggleLogTimestamps)),
+            (key(KeyCode::Char('o')), LOGS, Some(Action::ToggleLogStdout)),
+            (key(KeyCode::Char('e')), LOGS, Some(Action::ToggleLogStderr)),
+            (key(KeyCode::Char(' ')), LOGS, Some(Action::ToggleLogFreeze)),
+            // Same keys outside the logs panel keep their old meanings.
+            (key(KeyCode::Char('p')), MAIN, None),
+            (key(KeyCode::Char('w')), MAIN, None),
+            (key(KeyCode::Char('n')), MAIN, None),
             (key(KeyCode::Left), DEMO, Some(Action::SeekBy(-10_000))),
             (key(KeyCode::Right), DEMO, Some(Action::SeekBy(10_000))),
             (shifted(KeyCode::Left), DEMO, Some(Action::SeekBy(-60_000))),

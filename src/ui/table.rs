@@ -9,7 +9,7 @@ use ratatui::{
 
 use super::{format, theme::Theme};
 use crate::{
-    app::state::{AppState, ContainerRow, EngineStatus, Panel},
+    app::state::{AppState, ContainerRow, EngineStatus, Panel, TableLine},
     engine::ConnectionState,
 };
 
@@ -38,6 +38,12 @@ pub fn title(state: &AppState, theme: &Theme) -> String {
     );
     if filter.hide_stopped {
         text.push_str("  hiding stopped");
+    }
+    if let Some(want) = filter.state {
+        text.push_str(&format!("  state: {}", want.label()));
+    }
+    if table.collapsed_count() > 0 {
+        text.push_str(&format!("  {} collapsed", table.collapsed_count()));
     }
     if let Some(input) = &state.ui.filter_input {
         text = format!(" CONTAINERS  / {input}_");
@@ -82,7 +88,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
         frame.render_widget(Paragraph::new(message).block(block).style(theme.dim), area);
         return;
     }
-    if table.visible_len() == 0 {
+    if table.visible_len() == 0 && !table.has_groups() {
         frame.render_widget(
             Paragraph::new("no containers match the filter - x clears filters")
                 .block(block)
@@ -146,10 +152,23 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
     };
 
     let rows: Vec<Row<'_>> = table
-        .visible_rows()
-        .map(|row| {
-            let cells = cells_for(row, full, wide, theme);
-            Row::new(cells)
+        .display()
+        .iter()
+        .filter_map(|line| match line {
+            TableLine::Group(project, count, collapsed) => {
+                let marker = if *collapsed {
+                    theme.glyphs.group_closed
+                } else {
+                    theme.glyphs.group_open
+                };
+                Some(Row::new(vec![Cell::from(format!(
+                    "{marker} {project} ({count})"
+                ))
+                .style(theme.header)]))
+            }
+            TableLine::Row(idx) => table
+                .row_at(*idx)
+                .map(|row| Row::new(cells_for(row, full, wide, theme))),
         })
         .collect();
 
@@ -159,7 +178,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
         .column_spacing(1)
         .row_highlight_style(theme.selected)
         .highlight_symbol(format!("{} ", theme.glyphs.cursor));
-    let mut state_table = TableState::default().with_selected(Some(table.cursor()));
+    let mut state_table = TableState::default().with_selected(table.display_cursor_pos());
     frame.render_stateful_widget(widget, area, &mut state_table);
 }
 
@@ -207,4 +226,28 @@ fn cells_for(row: &ContainerRow, full: bool, wide: bool, theme: &Theme) -> Vec<C
         cells.push(Cell::from(format::rate(row.blk_write_bps)));
     }
     cells
+}
+
+/// Maps a terminal row inside the table panel to a selectable visible
+/// index. Mirrors the rendered window: block border (1) + column header
+/// (1) rows precede data lines, and the stateful Table (recreated each
+/// frame at offset 0) scrolls just enough to keep the selection visible.
+pub fn row_index_at(state: &AppState, area: Rect, mouse_row: u16) -> Option<usize> {
+    let first_data_row = area.y.checked_add(2)?;
+    if mouse_row < first_data_row {
+        return None;
+    }
+    let height = usize::from(area.height.saturating_sub(3));
+    if height == 0 {
+        return None;
+    }
+    let clicked = usize::from(mouse_row - first_data_row);
+    let cursor_pos = state.containers.display_cursor_pos()?;
+    let offset = cursor_pos.saturating_sub(height - 1);
+    match state.containers.display().get(offset + clicked) {
+        Some(TableLine::Row(row_idx)) => {
+            state.containers.visible_position_of_row(*row_idx)
+        }
+        _ => None,
+    }
 }

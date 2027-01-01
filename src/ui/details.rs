@@ -1,4 +1,4 @@
-//! Details, logs and diagnostics panels. All text from outside the app has
+//! Details and diagnostics panels (logs live in `ui::logs`). All text from outside the app has
 //! already been sanitized by the reducer.
 
 use ratatui::{
@@ -109,41 +109,6 @@ fn detail_lines<'a>(row: &'a ContainerRow, theme: &Theme, now: u64) -> Vec<Line<
         )));
     }
     lines
-}
-
-pub fn render_logs(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme) {
-    if !super::non_empty(area) {
-        return;
-    }
-    let focused = state.ui.focus == Panel::Logs;
-    let selected = state.containers.selected();
-    let paused = if state.ui.paused { " [paused]" } else { "" };
-    let title = match selected {
-        Some(row) => format!(" LOGS - {}{paused} ", row.name),
-        None => format!(" LOGS{paused} "),
-    };
-    let block = theme.panel(title, focused);
-    let inner_height = usize::from(area.height.saturating_sub(2));
-
-    let lines: Vec<Line<'_>> = match selected {
-        Some(row) => {
-            let all: Vec<_> = state.logs.for_container(&row.id).collect();
-            let end = all.len().saturating_sub(state.ui.log_scroll);
-            let start = end.saturating_sub(inner_height);
-            all[start..end]
-                .iter()
-                .map(|line| {
-                    let (_, word, style) = theme.severity(line.severity);
-                    Line::from(vec![
-                        Span::raw(format!("{} {:<4} ", format::clock_mmss(line.t_ms), word)),
-                        Span::styled(line.text.to_string(), style),
-                    ])
-                })
-                .collect()
-        }
-        None => vec![Line::from("no container selected").style(theme.dim)],
-    };
-    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 pub fn render_diagnostics(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme) {

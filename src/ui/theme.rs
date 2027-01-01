@@ -48,6 +48,9 @@ pub struct Glyphs {
     pub gap: &'static str,
     pub arrow_up: &'static str,
     pub arrow_down: &'static str,
+    /// Compose-group headers: expanded (members below) / collapsed.
+    pub group_open: &'static str,
+    pub group_closed: &'static str,
     pub infinity: &'static str,
     pub spark: [&'static str; 8],
 }
@@ -62,6 +65,8 @@ pub const UNICODE_GLYPHS: Glyphs = Glyphs {
     gap: "—",
     arrow_up: "↑",
     arrow_down: "↓",
+    group_open: "▾",
+    group_closed: "▸",
     infinity: "∞",
     spark: ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
 };
@@ -76,6 +81,8 @@ pub const ASCII_GLYPHS: Glyphs = Glyphs {
     gap: "-",
     arrow_up: "^",
     arrow_down: "v",
+    group_open: "v",
+    group_closed: ">",
     infinity: "inf",
     spark: ["_", ".", "-", "=", "+", "*", "#", "@"],
 };

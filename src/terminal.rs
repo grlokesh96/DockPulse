@@ -2,6 +2,7 @@ use std::io;
 
 use crossterm::{
     cursor::{Hide, Show},
+    event::{DisableMouseCapture, EnableMouseCapture},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -15,6 +16,8 @@ pub trait TerminalOps {
     fn leave_alternate_screen(&mut self) -> Result<(), AppError>;
     fn hide_cursor(&mut self) -> Result<(), AppError>;
     fn show_cursor(&mut self) -> Result<(), AppError>;
+    fn enable_mouse_capture(&mut self) -> Result<(), AppError>;
+    fn disable_mouse_capture(&mut self) -> Result<(), AppError>;
 }
 
 pub struct CrosstermTerminal;
@@ -47,6 +50,16 @@ impl TerminalOps for CrosstermTerminal {
         let mut stdout = io::stdout();
         execute!(stdout, Show).map_err(AppError::from)
     }
+
+    fn enable_mouse_capture(&mut self) -> Result<(), AppError> {
+        let mut stdout = io::stdout();
+        execute!(stdout, EnableMouseCapture).map_err(AppError::from)
+    }
+
+    fn disable_mouse_capture(&mut self) -> Result<(), AppError> {
+        let mut stdout = io::stdout();
+        execute!(stdout, DisableMouseCapture).map_err(AppError::from)
+    }
 }
 
 #[derive(Debug)]
@@ -56,25 +69,30 @@ pub struct TerminalGuard<T: TerminalOps> {
     raw_mode: bool,
     alternate_screen: bool,
     cursor_hidden: bool,
+    mouse_capture: bool,
     cleaned_up: bool,
     use_alternate_screen: bool,
+    use_mouse: bool,
 }
 
 impl<T: TerminalOps> TerminalGuard<T> {
     pub fn new(ops: T) -> Result<Self, AppError> {
-        Self::with_options(ops, true)
+        Self::with_options(ops, true, false)
     }
 
     /// `alternate_screen = false` skips only the screen switch (`--no-alt-screen`);
-    /// raw mode and cursor restoration still run.
-    pub fn with_options(ops: T, alternate_screen: bool) -> Result<Self, AppError> {
+    /// raw mode and cursor restoration still run. `mouse = true` enables
+    /// terminal mouse capture (`--mouse`, opt-in; cleaned up symmetrically).
+    pub fn with_options(ops: T, alternate_screen: bool, mouse: bool) -> Result<Self, AppError> {
         let mut guard = Self {
             ops,
             raw_mode: false,
             alternate_screen: false,
             cursor_hidden: false,
+            mouse_capture: false,
             cleaned_up: false,
             use_alternate_screen: alternate_screen,
+            use_mouse: mouse,
         };
 
         if let Err(error) = guard.initialize() {
@@ -97,6 +115,13 @@ impl<T: TerminalOps> TerminalGuard<T> {
                 .map_err(|error| error.context("could not enter alternate screen"))?;
         }
 
+        if self.use_mouse {
+            self.mouse_capture = true;
+            self.ops
+                .enable_mouse_capture()
+                .map_err(|error| error.context("could not enable mouse capture"))?;
+        }
+
         self.cursor_hidden = true;
         self.ops
             .hide_cursor()
@@ -117,6 +142,11 @@ impl<T: TerminalOps> TerminalGuard<T> {
         if self.cursor_hidden {
             if let Err(error) = self.ops.show_cursor() {
                 errors.push(error.context("could not restore cursor").to_string());
+            }
+        }
+        if self.mouse_capture {
+            if let Err(error) = self.ops.disable_mouse_capture() {
+                errors.push(error.context("could not disable mouse capture").to_string());
             }
         }
         if self.alternate_screen {
@@ -209,6 +239,16 @@ mod tests {
         fn show_cursor(&mut self) -> Result<(), AppError> {
             self.record("show_cursor");
             self.result("show_cursor")
+        }
+
+        fn enable_mouse_capture(&mut self) -> Result<(), AppError> {
+            self.record("enable_mouse_capture");
+            self.result("enable_mouse_capture")
+        }
+
+        fn disable_mouse_capture(&mut self) -> Result<(), AppError> {
+            self.record("disable_mouse_capture");
+            self.result("disable_mouse_capture")
         }
     }
 
@@ -311,7 +351,8 @@ mod tests {
     #[test]
     fn no_alternate_screen_skips_screen_switch_but_keeps_raw_mode() {
         let (terminal, events) = fake(None);
-        let mut guard = TerminalGuard::with_options(terminal, false).expect("setup should succeed");
+        let mut guard =
+            TerminalGuard::with_options(terminal, false, false).expect("setup should succeed");
 
         guard.cleanup().expect("cleanup should succeed");
 

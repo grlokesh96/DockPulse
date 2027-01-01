@@ -7,6 +7,7 @@ pub mod header;
 pub mod host;
 pub mod keys;
 pub mod layout;
+pub mod logs;
 pub mod overlays;
 pub mod table;
 pub mod theme;
@@ -36,6 +37,14 @@ pub fn render(frame: &mut Frame<'_>, state: &AppState) {
         if let Some(Overlay::Help { scroll }) = state.ui.overlay {
             overlays::help::render(frame, area, scroll, &theme);
         }
+        if let Some(Overlay::Filter {
+            cursor,
+            hide_stopped,
+            state: want,
+        }) = state.ui.overlay
+        {
+            overlays::filter::render(frame, area, cursor, hide_stopped, want, &theme);
+        }
         overlays::notice::render(frame, area, state, &theme);
     }
 
@@ -55,7 +64,7 @@ fn dashboard(frame: &mut Frame<'_>, spec: &LayoutSpec, state: &AppState, theme: 
         spec.class == SizeClass::Compact && matches!(focus, Panel::Details | Panel::Logs);
     if compact_detail {
         match focus {
-            Panel::Logs => details::render_logs(frame, areas.table, state, theme),
+            Panel::Logs => logs::render(frame, areas.table, state, theme),
             _ => details::render_details(frame, areas.table, state, theme),
         }
     } else {
@@ -65,14 +74,14 @@ fn dashboard(frame: &mut Frame<'_>, spec: &LayoutSpec, state: &AppState, theme: 
     match spec.class {
         SizeClass::Standard => {
             if focus == Panel::Logs {
-                details::render_logs(frame, areas.details, state, theme);
+                logs::render(frame, areas.details, state, theme);
             } else {
                 details::render_details(frame, areas.details, state, theme);
             }
         }
         SizeClass::Wide | SizeClass::Large => {
             details::render_details(frame, areas.details, state, theme);
-            details::render_logs(frame, areas.logs, state, theme);
+            logs::render(frame, areas.logs, state, theme);
         }
         SizeClass::Compact | SizeClass::TooSmall => {}
     }

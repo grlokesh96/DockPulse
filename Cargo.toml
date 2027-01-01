@@ -30,6 +30,9 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["std
 # adapter converts Bollard stubs to Values so Bollard types stay in docker.rs).
 # Already resolved transitively via Bollard; default-features off, no unbounded_depth.
 serde_json = { version = "=1.0.158", default-features = false, features = ["std"] }
+# Phase 04 configuration (evaluation §2.9): parse-only TOML for dockpulse.toml.
+# No display/preserve_order features; file size capped at 1 MiB by our loader.
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [dev-dependencies]
 tokio = { version = "=1.50.0", default-features = false, features = ["macros", "rt", "sync", "time", "test-util"] }

@@ -37,10 +37,7 @@ pub fn cycle_theme(state: &mut AppState) -> Changed {
 }
 
 pub fn scroll_logs(state: &mut AppState, action: Action) -> Changed {
-    let total = state
-        .containers
-        .selected()
-        .map_or(0, |row| state.logs.for_container(&row.id).count());
+    let total = super::logs::effective_visible_len(state);
     let scroll = &mut state.ui.log_scroll;
     *scroll = match action {
         Action::Up => (*scroll + 1).min(total),
@@ -52,6 +49,50 @@ pub fn scroll_logs(state: &mut AppState, action: Action) -> Changed {
         _ => *scroll,
     };
     Changed::REDRAW
+}
+
+/// Mouse support (opt-in via `--mouse`; never required). Clicking the
+/// containers table selects the clicked row and focuses the panel;
+/// the wheel moves the table selection or scrolls the log view.
+pub fn mouse(state: &mut AppState, event: crossterm::event::MouseEvent) -> Changed {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    match event.kind {
+        MouseEventKind::Down(MouseButton::Left) => click(state, event.column, event.row),
+        MouseEventKind::ScrollDown => wheel(state, true),
+        MouseEventKind::ScrollUp => wheel(state, false),
+        _ => Changed::NONE,
+    }
+}
+
+fn click(state: &mut AppState, column: u16, row: u16) -> Changed {
+    if state.ui.overlay.is_some() {
+        return Changed::NONE;
+    }
+    let spec = crate::ui::layout::select(state.ui.width, state.ui.height);
+    let area = spec.areas.table;
+    let inside = column >= area.x
+        && column < area.x.saturating_add(area.width)
+        && row >= area.y
+        && row < area.y.saturating_add(area.height);
+    if !inside {
+        return Changed::NONE;
+    }
+    match crate::ui::table::row_index_at(state, area, row) {
+        Some(idx) => {
+            state.containers.select_visible_index(idx);
+            focus(state, Panel::Containers)
+        }
+        None => Changed::NONE,
+    }
+}
+
+fn wheel(state: &mut AppState, down: bool) -> Changed {
+    let action = if down { Action::Down } else { Action::Up };
+    match state.ui.focus {
+        Panel::Logs => scroll_logs(state, action),
+        Panel::Containers => super::containers::navigate(state, action),
+        _ => Changed::NONE,
+    }
 }
 
 pub fn seek_by(state: &mut AppState, delta_ms: i64) -> Changed {

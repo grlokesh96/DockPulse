@@ -68,12 +68,18 @@ impl HostHistory {
     pub const CAPACITY: usize = 120;
 
     pub fn new() -> Self {
+        Self::with_capacity(Self::CAPACITY)
+    }
+
+    /// History rings sized for `capacity` samples (configurable 10..=600;
+    /// the value is clamped by config resolution before it reaches here).
+    pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            cpu: Ring::with_capacity(Self::CAPACITY),
-            mem: Ring::with_capacity(Self::CAPACITY),
-            swap: Ring::with_capacity(Self::CAPACITY),
-            net_rx: Ring::with_capacity(Self::CAPACITY),
-            net_tx: Ring::with_capacity(Self::CAPACITY),
+            cpu: Ring::with_capacity(capacity),
+            mem: Ring::with_capacity(capacity),
+            swap: Ring::with_capacity(capacity),
+            net_rx: Ring::with_capacity(capacity),
+            net_tx: Ring::with_capacity(capacity),
         }
     }
 

@@ -27,6 +27,12 @@ fn settings() -> Settings {
         alt_screen: true,
         refresh_ms: 1_000,
         docker_host: None,
+        mouse: false,
+        history_samples: 60,
+        log_tail: 200,
+        log_limits: dockpulse::logs::LogLimits::default(),
+        diag: dockpulse::config::DiagConfig::default(),
+        record: dockpulse::config::RecordConfig::default(),
     }
 }
 
@@ -266,7 +272,11 @@ fn platform_strings_are_sanitized_before_render() {
 #[test]
 fn history_never_grows_past_capacity_through_the_reducer() {
     use dockpulse::metrics::history::HostHistory;
-    let mut state = AppState::new(settings());
+    // Phase 04 made history capacity configurable (default 60); pin this
+    // test's ring to the historical 120 via settings.
+    let mut settings = settings();
+    settings.history_samples = HostHistory::CAPACITY;
+    let mut state = AppState::new(settings);
     update(&mut state, AppEvent::Tick(0));
     for i in 0..(HostHistory::CAPACITY as u64 * 4) {
         update(

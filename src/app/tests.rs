@@ -1,21 +1,23 @@
 //! Runtime and integration tests. No TTY, no Docker, no real sleeps: time is paused
 //! and the terminal is replaced by a `TestBackend`.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, atomic::AtomicBool};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 use tokio::sync::mpsc;
 
 use super::{
     event::AppEvent,
     run_loop,
-    state::{AppState, Overlay, Panel},
+    state::{AppState, ContainerState, Filter, LogLine, Overlay, Panel},
     update::update,
 };
 use crate::{
     cli::{Mode, Settings},
-    clock::ManualClock,
+    engine::LogStreamKind,
+    clock::{Clock, ManualClock},
+    logs::LogStreamManager,
     ui::{self, theme::ThemeKind},
 };
 
@@ -27,6 +29,12 @@ fn settings(mode: Mode) -> Settings {
         alt_screen: true,
         refresh_ms: 1_000,
         docker_host: None,
+        mouse: false,
+        history_samples: 60,
+        log_tail: 200,
+        log_limits: crate::logs::LogLimits::default(),
+        diag: crate::config::DiagConfig::default(),
+        record: crate::config::RecordConfig::default(),
     }
 }
 
@@ -268,7 +276,7 @@ fn no_color_theme_renders_the_same_panels_as_dark() {
 #[tokio::test(start_paused = true)]
 async fn loop_exits_on_shutdown_and_draws_the_first_frame() {
     let (tx, mut rx) = mpsc::channel(8);
-    let clock = ManualClock::new();
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::new());
     let interrupt = AtomicBool::new(false);
     let mut state = demo();
     let mut draws = 0;
@@ -279,7 +287,10 @@ async fn loop_exits_on_shutdown_and_draws_the_first_frame() {
         &mut rx,
         mpsc::channel(1).1,
         mpsc::channel(1).1,
-        &clock,
+        mpsc::channel(1).1,
+        mpsc::channel(1).0,
+        &mut LogStreamManager::disabled(),
+        clock.clone(),
         &interrupt,
         |_| {
             draws += 1;
@@ -299,7 +310,7 @@ async fn loop_exits_on_shutdown_and_draws_the_first_frame() {
 #[tokio::test(start_paused = true)]
 async fn loop_drains_input_then_draws_once() {
     let (tx, mut rx) = mpsc::channel(512);
-    let clock = ManualClock::new();
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::new());
     let interrupt = AtomicBool::new(false);
     let mut state = demo();
     let mut draws = 0;
@@ -314,7 +325,10 @@ async fn loop_drains_input_then_draws_once() {
         &mut rx,
         mpsc::channel(1).1,
         mpsc::channel(1).1,
-        &clock,
+        mpsc::channel(1).1,
+        mpsc::channel(1).0,
+        &mut LogStreamManager::disabled(),
+        clock.clone(),
         &interrupt,
         |_| {
             draws += 1;
@@ -333,7 +347,7 @@ async fn loop_drains_input_then_draws_once() {
 #[tokio::test(start_paused = true)]
 async fn interrupt_flag_stops_the_loop_on_the_next_tick() {
     let (_tx, mut rx) = mpsc::channel::<AppEvent>(8);
-    let clock = ManualClock::new();
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::new());
     let interrupt = AtomicBool::new(true);
     let mut state = AppState::new(settings(Mode::Monitor));
 
@@ -342,7 +356,10 @@ async fn interrupt_flag_stops_the_loop_on_the_next_tick() {
         &mut rx,
         mpsc::channel(1).1,
         mpsc::channel(1).1,
-        &clock,
+        mpsc::channel(1).1,
+        mpsc::channel(1).0,
+        &mut LogStreamManager::disabled(),
+        clock.clone(),
         &interrupt,
         |_| Ok(()),
     )
@@ -355,7 +372,7 @@ async fn interrupt_flag_stops_the_loop_on_the_next_tick() {
 async fn closed_input_channel_ends_the_session() {
     let (tx, mut rx) = mpsc::channel::<AppEvent>(8);
     drop(tx);
-    let clock = ManualClock::new();
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::new());
     let interrupt = AtomicBool::new(false);
     let mut state = AppState::new(settings(Mode::Monitor));
 
@@ -364,11 +381,195 @@ async fn closed_input_channel_ends_the_session() {
         &mut rx,
         mpsc::channel(1).1,
         mpsc::channel(1).1,
-        &clock,
+        mpsc::channel(1).1,
+        mpsc::channel(1).0,
+        &mut LogStreamManager::disabled(),
+        clock.clone(),
         &interrupt,
         |_| Ok(()),
     )
     .await
     .expect("loop ends cleanly");
     assert!(state.quit);
+}
+
+// ---- Phase 04: filter menu, escape ordering, mouse, log panel buffer ----------
+
+#[test]
+fn escape_clears_filter_before_leaving() {
+    let mut state = demo();
+    state.containers.set_filter(Filter {
+        text: "api".into(),
+        hide_stopped: false,
+        state: None,
+    });
+    assert!(state.containers.filter().is_active());
+    update(&mut state, key(KeyCode::Esc));
+    assert!(!state.containers.filter().is_active(), "Esc clears the filter first");
+    assert!(!state.quit, "and does not quit");
+    update(&mut state, key(KeyCode::Esc));
+    assert!(state.quit, "second Esc leaves");
+}
+
+#[test]
+fn filter_menu_applies_multiple_criteria() {
+    let mut state = demo();
+    state.containers.set_filter(Filter {
+        text: "ap".into(),
+        hide_stopped: false,
+        state: None,
+    });
+    update(&mut state, key(KeyCode::Char('f')));
+    assert!(
+        matches!(state.ui.overlay, Some(Overlay::Filter { .. })),
+        "f opens the filter menu"
+    );
+    update(&mut state, key(KeyCode::Char(' '))); // hide-stopped on
+    update(&mut state, key(KeyCode::Char('j'))); // cursor to State row
+    update(&mut state, key(KeyCode::Char(' '))); // Any -> Running
+    update(&mut state, key(KeyCode::Enter));
+    let filter = state.containers.filter();
+    assert!(filter.hide_stopped);
+    assert_eq!(filter.state, Some(ContainerState::Running));
+    assert_eq!(filter.text, "ap", "text criterion preserved");
+    assert!(state.ui.overlay.is_none(), "Enter closes the menu");
+
+    // Esc cancels a draft instead of applying it.
+    update(&mut state, key(KeyCode::Char('f')));
+    update(&mut state, key(KeyCode::Char(' '))); // draft: hide-stopped off
+    update(&mut state, key(KeyCode::Esc));
+    assert!(state.containers.filter().hide_stopped, "cancel keeps applied value");
+    assert!(state.ui.overlay.is_none());
+}
+
+#[test]
+fn mouse_click_selects_row() {
+    let mut state = demo();
+    update(&mut state, AppEvent::Resize(120, 30));
+    update(&mut state, key(KeyCode::Char('G'))); // selection to last row
+    let last = state
+        .containers
+        .selected()
+        .map(|row| row.name.to_string());
+    let area = crate::ui::layout::select(120, 30).areas.table;
+    // Find the api row's display line and click it (border + column header
+    // precede data lines).
+    let api_display_pos = state
+        .containers
+        .display()
+        .iter()
+        .position(|line| {
+            matches!(line, crate::app::state::TableLine::Row(idx)
+                if state.containers.row_at(*idx).is_some_and(|r| r.name.as_ref() == "api"))
+        })
+        .expect("api row is displayed");
+    let click_row = area.y + 2 + api_display_pos as u16;
+    update(
+        &mut state,
+        AppEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: area.x + 2,
+            row: click_row,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(
+        state.containers.selected().map(|row| row.name.to_string()),
+        Some("api".to_string()),
+        "click moved selection from {last:?} to the clicked row"
+    );
+    assert_eq!(state.ui.focus, Panel::Containers);
+}
+
+fn push_log_line(state: &mut AppState, stream: LogStreamKind, text: &str) {
+    let id = state
+        .containers
+        .selected()
+        .expect("a selected container")
+        .id
+        .clone();
+    state
+        .logs
+        .push_line(LogLine::new(1_000, id, stream, text));
+    crate::app::update::logs::recompute_visible(state);
+}
+
+#[test]
+fn logs_panel_shows_pause_and_filter_state() {
+    let mut state = demo();
+    push_log_line(&mut state, LogStreamKind::Stdout, "hello-logs-marker");
+    state.ui.focus = Panel::Logs;
+    state.ui.paused = true;
+    state.ui.log_frozen = true;
+    state.ui.log_frozen_len = state.log_visible.len();
+    state.log_filter.set_query("hello");
+    crate::app::update::logs::recompute_visible(&mut state);
+    let text = render_to_text(&state, 120, 30);
+    assert!(text.contains("[paused]"), "pause state shown:\n{text}");
+    assert!(text.contains("[frozen]"), "freeze state shown:\n{text}");
+    assert!(text.contains("filter: hello"), "search state shown:\n{text}");
+}
+
+#[test]
+fn no_ansi_reaches_the_buffer() {
+    let mut state = demo();
+    push_log_line(
+        &mut state,
+        LogStreamKind::Stdout,
+        "\u{1b}]52;c;aGVsbG8=\u{7}clipboard \u{1b}[31mred-tail\u{1b}[0m",
+    );
+    state.ui.focus = Panel::Logs;
+    let text = render_to_text(&state, 120, 30);
+    assert!(!text.contains('\u{1b}'), "no ESC byte in buffer:\n{text}");
+    assert!(text.contains("red-tail"), "payload survives:\n{text}");
+    assert!(!text.contains("52;c"), "OSC payload gone:\n{text}");
+}
+
+#[test]
+fn scroll_is_clamped_to_content() {
+    let mut state = demo();
+    for i in 0..25 {
+        push_log_line(
+            &mut state,
+            LogStreamKind::Stdout,
+            &format!("scroll-line-{i}"),
+        );
+    }
+    let total = state.log_visible.len();
+    assert!(total >= 25, "pushed lines plus any demo lines are visible");
+    update(&mut state, key(KeyCode::Char('l'))); // focus logs
+    for _ in 0..6 {
+        update(&mut state, key(KeyCode::PageUp));
+    }
+    assert_eq!(state.ui.log_scroll, total, "clamped at content length");
+    update(&mut state, key(KeyCode::Char('G')));
+    assert_eq!(state.ui.log_scroll, 0, "Bottom returns to the tail");
+    state.logs.clear();
+    crate::app::update::logs::recompute_visible(&mut state);
+    assert_eq!(state.ui.log_scroll, 0, "empty content clamps scroll to 0");
+}
+
+#[test]
+fn stderr_lines_are_distinguished_by_glyph_not_only_colour() {
+    let mut state = demo();
+    push_log_line(&mut state, LogStreamKind::Stdout, "stdout-marker-line");
+    push_log_line(&mut state, LogStreamKind::Stderr, "stderr-marker-line");
+    state.ui.focus = Panel::Logs;
+    let text = render_to_text(&state, 120, 30);
+    let stderr_line = text
+        .lines()
+        .find(|line| line.contains("stderr-marker-line"))
+        .expect("stderr line rendered");
+    assert!(
+        stderr_line.contains('\u{26a0}'),
+        "attention glyph on stderr line: {stderr_line}"
+    );
+    let stdout_line = text
+        .lines()
+        .find(|line| line.contains("stdout-marker-line"))
+        .expect("stdout line rendered");
+    assert!(
+        !stdout_line.contains('\u{26a0}'),
+        "no attention glyph on stdout line: {stdout_line}"
+    );
 }

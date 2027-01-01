@@ -211,8 +211,18 @@ impl HostSource for SysinfoSource {
 mod tests {
     use super::*;
 
+    /// Serializes the tests that construct a `SysinfoSource`: the
+    /// construction counter is process-global, so parallel construction
+    /// would make the delta assertions below nondeterministic.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
     #[test]
     fn sysinfo_source_is_constructed_once() {
+        let _guard = serial_guard();
         // The counter only proves `new()` backs the one-per-process rule by
         // construction in `app.rs`; constructing two sources in this test
         // asserts the counter itself works, and sampling one of them must
@@ -233,6 +243,7 @@ mod tests {
 
     #[test]
     fn first_sysinfo_sample_has_no_cpu() {
+        let _guard = serial_guard();
         // Machine-independent: the first refresh after the baseline is
         // declared unusable by construction (see module docs).
         let mut source = SysinfoSource::new();

@@ -11,6 +11,7 @@ use crate::{
 pub fn toggle_help(state: &mut AppState) -> Changed {
     state.ui.overlay = match state.ui.overlay {
         Some(Overlay::Help { .. }) => None,
+        Some(other) => Some(other),
         None => Some(Overlay::Help { scroll: 0 }),
     };
     Changed::REDRAW

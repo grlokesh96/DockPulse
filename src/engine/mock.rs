@@ -9,7 +9,7 @@ use crate::{app::state::ContainerId, clock::UnixMs};
 
 use super::{
     short_id, ContainerInfo, ContainerStatsRaw, Engine, EngineError, EngineFuture, EngineInfo,
-    LifecycleEvent,
+    LifecycleEvent, LogFeedChunk, LogStream,
 };
 
 #[derive(Default)]
@@ -21,6 +21,10 @@ struct MockState {
     inspect: HashMap<ContainerId, Result<ContainerInfo, EngineError>>,
     stats: HashMap<ContainerId, Result<ContainerStatsRaw, EngineError>>,
     events: Vec<LifecycleEvent>,
+    log_chunks: HashMap<ContainerId, Vec<LogFeedChunk>>,
+    log_error: Option<EngineError>,
+    log_hang: bool,
+    log_delay: std::time::Duration,
     fail_next: usize,
     fail_next_error: Option<EngineError>,
     calls: HashMap<&'static str, usize>,
@@ -68,6 +72,27 @@ impl MockEngine {
     /// Programs one container's `stats_once` result.
     pub fn set_stats(&self, id: ContainerId, result: Result<ContainerStatsRaw, EngineError>) {
         self.lock().stats.insert(id, result);
+    }
+
+    /// Programs the chunks `logs_stream` yields for one container (in order).
+    pub fn set_log_chunks(&self, id: ContainerId, chunks: Vec<LogFeedChunk>) {
+        self.lock().log_chunks.insert(id, chunks);
+    }
+
+    /// `logs_stream` fails immediately with `error` (single Err item).
+    pub fn set_log_stream_error(&self, error: EngineError) {
+        self.lock().log_error = Some(error);
+    }
+
+    /// After programmed chunks, the log stream stays open forever (used by
+    /// cancellation tests; the task must be cancelled to end).
+    pub fn set_log_hang(&self, hang: bool) {
+        self.lock().log_hang = hang;
+    }
+
+    /// Delays each programmed chunk by `delay` (stream pacing for tests).
+    pub fn set_log_delay(&self, delay: std::time::Duration) {
+        self.lock().log_delay = delay;
     }
 
     /// Appends events served by `events_since` (window-filtered there).
@@ -205,6 +230,37 @@ impl Engine for MockEngine {
                 .cloned()
                 .collect())
         })
+    }
+
+    fn logs_stream<'a>(&'a self, id: &'a ContainerId, _tail: usize) -> LogStream<'a> {
+        use futures_util::StreamExt;
+        let mut state = self.lock();
+        if let Some(error) = Self::enter(&mut state, "logs_stream") {
+            return Box::pin(futures_util::stream::once(async move { Err(error) }));
+        }
+        if let Some(error) = &state.log_error {
+            let error = error.clone();
+            return Box::pin(futures_util::stream::once(async move { Err(error) }));
+        }
+        let chunks = state.log_chunks.get(id).cloned().unwrap_or_default();
+        let hang = state.log_hang;
+        let delay = state.log_delay;
+        drop(state);
+        let base: LogStream<'a> = if delay.is_zero() {
+            Box::pin(futures_util::stream::iter(chunks.into_iter().map(Ok)))
+        } else {
+            let items: std::collections::VecDeque<Result<LogFeedChunk, EngineError>> =
+                chunks.into_iter().map(Ok).collect();
+            Box::pin(futures_util::stream::unfold(items, move |mut items| async move {
+                tokio::time::sleep(delay).await;
+                items.pop_front().map(|item| (item, items))
+            }))
+        };
+        if hang {
+            Box::pin(base.chain(futures_util::stream::pending()))
+        } else {
+            Box::pin(base)
+        }
     }
 }
 

@@ -363,6 +363,123 @@ uncompiled here), RSS/idle CPU.
 
 ---
 
+## Phase 04 — Secure logs and configuration
+
+Status: **implemented** on Linux x86_64. The live-daemon log path is
+unverified in this sandbox (no Docker socket); the whole pipeline is
+exercised daemon-free through `MockEngine`, and `tests/live_engine.rs`
+remains the opt-in live check from Phase 03.
+
+Files created:
+
+- `src/logs/{mod,sanitize,filter,stream}.rs`
+- `src/config/{mod,file,env,merge}.rs`
+- `src/ui/logs.rs`, `src/ui/overlays/filter.rs`
+- `tests/logs_sanitize.rs`, `tests/logs_stream.rs`,
+  `tests/config_precedence.rs`, `tests/fixtures/logs/hostile.bin`
+
+Files modified: `Cargo.toml`/`Cargo.lock` (`toml =1.2.3`, parse+serde only;
+176 packages total), `src/engine/{mod,docker,mock}.rs` (read-only
+`logs_stream` + mock paging), `src/cli.rs` (`--config`, `--log-tail`,
+`--mouse` wiring, layered `Settings`), `src/main.rs` (config resolves
+before the TTY check; errors exit 2, clamps warn on stderr),
+`src/app.rs` (log-stream manager + bounded log channel in the loop),
+`src/app/{event,state}.rs`, `src/app/update/{logs,containers,ui,engine}.rs`,
+`src/ui/{mod,keys,table,theme}.rs`, `src/terminal.rs` (opt-in mouse
+capture), `src/demo/mod.rs` (compose projects), `src/sanitize.rs`,
+`src/metrics/history.rs` (configurable capacity), `README.md`.
+
+Implemented:
+
+- Sanitizer (`logs::sanitize`, single-pass byte state machine, no regex):
+  strips CSI/OSC/DCS/APC/PM/SOS, 8-bit C1 introducers, C0 except tab/newline,
+  DEL; normalizes CRLF/CR; bidi overrides become `?`; unterminated sequences
+  drop whole; idempotent and linear. Applied at ingestion **and** again at
+  render. Per-line 4 KiB truncation with a `… (+N bytes)` marker.
+- Bounded `LogStore`: 500 lines **and** 512 KiB independently (charged
+  bytes = text + 24/line), oldest evicted; `dropped`/`decode_errors`
+  counters surfaced in the panel title. No disk persistence.
+- Async streaming over the existing Engine trait: one cancellable stream
+  for the focused (or pinned) container; `StreamKey{id, epoch, generation}`
+  tags every `LogBatch` (≤16 lines / 8 KiB, bounded `try_send` with
+  drop accounting); focus switch cancels and joins within 250 ms before
+  starting the next stream; late batches from a previous stream are
+  discarded by the reducer. Per-kind line reassembly tolerates arbitrary
+  chunk splits; daemon RFC3339 timestamps split into the gutter.
+- Logs panel: pause state, freeze (view anchored at freeze-time lines),
+  scroll (clamped), wrap toggle, timestamp toggle, stdout/stderr filter
+  toggles, case-insensitive substring search with live highlight and
+  `n`/`N` stepping; stdout/stderr distinguished by glyph, not colour alone.
+  Visible indices are precomputed on state change, never per frame.
+  Single pinned container only — multi-container pinning (FR-L-09) stays
+  deferred as specified.
+- Navigation polish: Compose project grouping (header rows, groups sorted
+  by name, active sort within group, unprojected tail; `[`/`]` jump
+  between groups, `z` collapses/expands), filter-state display in the
+  table title, an `f` filter menu applying hide-stopped + lifecycle-state
+  criteria together (draft until Enter, Esc discards), opt-in `--mouse`
+  (click-to-select, wheel move/scroll; keyboard unchanged), and Esc
+  clearing the filter before it can quit.
+- Configuration: flags > `DOCKPULSE_*` env > `./dockpulse.toml` > user
+  config > defaults; `deny_unknown_fields` at every level; 1 MiB file cap;
+  unknown keys are errors naming the key; out-of-range values clamp with a
+  startup warning; invalid env values are errors naming the variable
+  (values never echoed); secrets in `host` userinfo redacted from
+  descriptions. Resolved once before any TTY work; errors exit 2.
+
+Verification:
+
+- `cargo test --locked`: **297 passed** (244 unit + 4 CLI + 7 host_metrics
+  + 8 engine fixtures + 6 scheduler + 13 logs_sanitize + 8 logs_stream +
+  7 config_precedence), 0 failed, 1 ignored (`live_engine`).
+  Spec-named tests present: `sanitizer_strips_osc_52_and_dcs`,
+  `no_ansi_reaches_the_buffer`, `late_batches_from_previous_stream_are_discarded`,
+  `flood_keeps_line_count_and_bytes_under_caps`,
+  `rapid_switching_leaves_no_running_streams`,
+  `unknown_config_key_is_an_error`, `batch_carries_stream_key`,
+  `cancel_ends_task_within_250ms`, `stream_end_emits_single_event`,
+  `no_events_after_stop`, `dropped_counter_increases_when_channel_is_full`,
+  `logs_panel_shows_pause_and_filter_state`, `search_highlights_matches`,
+  `scroll_is_clamped_to_content`,
+  `stderr_lines_are_distinguished_by_glyph_not_only_colour`,
+  `compose_project_groups_and_sorts_within_group`,
+  `collapse_hides_group_members`, `filter_menu_applies_multiple_criteria`,
+  `mouse_click_selects_row`, `escape_clears_filter_before_leaving`,
+  `missing_config_is_not_an_error`, `oversized_config_is_rejected_at_1mib`,
+  `out_of_range_is_clamped_with_warning`, `env_invalid_value_is_exit_2`,
+  plus the Task 1 sanitizer corpus and the precedence matrix. `[verified]`
+- `RUSTFLAGS="-D warnings" cargo check --locked --offline --all-targets`
+  clean. `[verified]`
+- **Not run (environment blockers, not claimed):** `cargo fmt --check`,
+  `cargo clippy` (binaries absent from the sandbox toolchain),
+  `cargo audit` / `cargo deny` (binaries absent; registry restricted —
+  lockfile resolved via local index mirror, compiled from the vendored
+  tree, now 176 packages). Re-run all four with a full toolchain.
+- Release binary: **4,622,808 bytes** `[measured]` (Phase 03: 4,095,592).
+  Growth is `toml` plus the log pipeline; still under the 10 MiB budget.
+- Real PTY smokes `[verified]` (release binary, xterm-256color, 160×45):
+  `demo` renders compose groups and exits 0; `demo` logs navigation
+  (`l`, `/api`, Esc, `q`) exits 0; `monitor` with no socket shows
+  reconnecting and exits 0; `monitor --mouse` exits 0. Non-TTY:
+  `--config /nope.toml` exits 2 naming the file; a clamped
+  `refresh_ms = 10` project config prints the warning on stderr before
+  the TTY guidance exit 2.
+- Test-hygiene fix (unrelated to the feature): the Phase 02
+  construction-counter test raced a sibling test building the same
+  global-counter source in parallel; the two are now serialized by a
+  test-local lock. It flaked intermittently in full-suite runs before.
+
+Not measured: live-daemon log streaming end-to-end (no socket in this
+sandbox — mock pipeline + the ignored live test cover the shape), log
+panel render time at 120×30/500 lines (Phase 09 bench), sanitizer
+throughput (inline 1 MiB linearity guard only), Windows/macOS
+(named-pipe and mouse-capture code paths are cfg-gated/uncompiled here),
+RSS/idle CPU. Known boundary: while frozen, a flood that evicts the
+anchored lines shifts the frozen view (indices are positional); unfreeze
+to resync.
+
+---
+
 ## Phase status board
 
 | Phase | Status | Evidence / blocker |
@@ -371,7 +488,7 @@ uncompiled here), RSS/idle CPU.
 | 01 Dashboard + demo | **implemented** | 96 tests, five gates, pty smoke, 1.59 MiB binary; not merged |
 | 02 Host metrics | **implemented** | 144 tests, five gates, pty smoke on Linux x86_64 (Alpine/musl container); PR open, not merged |
 | 03 Docker | **implemented** | 212 tests, PTY smokes, 3.91 MiB binary; live-daemon run unverified (no socket in sandbox); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
-| 04 Logs + config | planned | depends on 03 |
+| 04 Logs + config | **implemented** | 297 tests, PTY smokes, 4.41 MiB binary; live-daemon log path unverified (no socket in sandbox); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 05 Diagnostics | planned | depends on 02/03/04 |
 | 06 Record/replay | planned | depends on 05; schema `/1` freezes at its DoD |
 | 07 Automation | planned | depends on 06 |
@@ -394,17 +511,21 @@ uncompiled here), RSS/idle CPU.
 | Offline deterministic demo (replay) | verified (tests) |
 | Host metrics (CPU/mem/swap/disk/network) | verified (Linux x86_64 container; mocked-source tests for gaps/caps/resets) |
 | Containers (discovery, stats, health, lifecycle) | verified (Linux x86_64; live daemon unverified — mock/fixture pipeline + PTY failure paths) |
-| Logs, diagnostics | planned |
+| Logs (bounded streaming, sanitizer, search) | verified (Linux x86_64; live daemon unverified — MockEngine pipeline + PTY failure paths) |
+| Configuration (TOML/env precedence) | verified (tests + non-TTY exit-2 smokes) |
+| Diagnostics | planned |
 | Windows 11 / macOS behaviour | unverified |
 | RSS, idle CPU, startup, input latency | unmeasured |
 
 ## Next actions (require explicit instruction)
 
-1. Review and merge the open phase PRs (01, 02, 03) — not merged by the agent.
+1. Review and merge the open phase PRs (03 and 04 ride one branch/PR;
+   phases 01–02 were merged upstream) — not merged by the agent.
 2. On a machine with Docker and a full toolchain: run
-   `cargo test --test live_engine -- --ignored`, `cargo fmt --check`,
+   `cargo test --test live_engine -- --ignored` plus a manual
+   chatty-container log check, `cargo fmt --check`,
    `cargo clippy --locked --all-targets -- -D warnings`,
    `cargo audit --deny warnings`, `cargo deny check`.
-3. Phase 04: bounded log streaming + configuration, behind the same engine
-   trait (read-only `logs` addition).
+3. Phase 05: diagnostics rules consuming lifecycle events, metric windows,
+   the log store for evidence, and `DiagConfig` thresholds from config.
 4. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.
