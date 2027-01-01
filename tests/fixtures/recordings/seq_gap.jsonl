@@ -1,0 +1,4 @@
+{"first_seq":1,"host":{"arch":"x86_64","logical_cpus":8,"mem_total":17179869184,"os":"linux"},"kind":"header","options":{"include_logs":false,"max_bytes":67108864,"stats_every":1000},"recorded_at_ms":1700000000000,"schema":"dockpulse.record/1","seq":1,"t_ms":0,"tick_ms":1000,"tool_version":"0.1.0-test","v":1}
+{"cpu_pct":12.5,"kind":"host_metric","mem_total":2000000,"mem_used":1000000,"seq":2,"t_ms":0,"v":1}
+{"cpu_pct":12.5,"kind":"host_metric","mem_total":2000000,"mem_used":1000000,"seq":4,"t_ms":1000,"v":1}
+{"dropped_total":0,"events":3,"kind":"end","last_seq":4,"reason":"duration","seq":5,"t_ms":1000,"truncated":false,"v":1}

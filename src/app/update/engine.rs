@@ -93,7 +93,7 @@ pub fn apply_engine_inventory(
     containers: Vec<ContainerInfo>,
     now_unix_ms: UnixMs,
 ) -> Changed {
-    if state.mode == crate::cli::Mode::Demo || !epoch_current(state, epoch) {
+    if !epoch_current(state, epoch) {
         return Changed::NONE;
     }
     state.engine_last_ok = Some(state.now);
@@ -144,7 +144,7 @@ pub fn apply_engine_stats(
     at_ms: TickMs,
     updates: Vec<ContainerStatUpdate>,
 ) -> Changed {
-    if state.mode == crate::cli::Mode::Demo || !epoch_current(state, epoch) {
+    if !epoch_current(state, epoch) {
         return Changed::NONE;
     }
     state.engine_last_ok = Some(at_ms);
@@ -203,7 +203,7 @@ pub fn apply_engine_events(
     epoch: u32,
     events: Vec<LifecycleEvent>,
 ) -> Changed {
-    if state.mode == crate::cli::Mode::Demo || !epoch_current(state, epoch) {
+    if !epoch_current(state, epoch) {
         return Changed::NONE;
     }
     // Diagnostics react to lifecycle evidence immediately (not on the
@@ -333,6 +333,9 @@ mod tests {
             log_limits: crate::logs::LogLimits::default(),
             diag: crate::config::DiagConfig::default(),
             record: crate::config::RecordConfig::default(),
+            record_runtime: None,
+            replay_runtime: None,
+            demo_speed: None,
         })
     }
 

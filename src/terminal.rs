@@ -20,7 +20,28 @@ pub trait TerminalOps {
     fn disable_mouse_capture(&mut self) -> Result<(), AppError>;
 }
 
-pub struct CrosstermTerminal;
+/// Crossterm-backed terminal ops. Escape sequences go to stdout,
+/// except in `to_stderr` mode where stdout carries payload data
+/// (recording `--output -`) and the UI must not pollute it.
+#[derive(Debug, Default)]
+pub struct CrosstermTerminal {
+    to_stderr: bool,
+}
+
+impl CrosstermTerminal {
+    /// Escape sequences to stderr (stdout is payload).
+    pub const fn to_stderr() -> Self {
+        Self { to_stderr: true }
+    }
+
+    fn out(&self) -> Box<dyn io::Write> {
+        if self.to_stderr {
+            Box::new(io::stderr())
+        } else {
+            Box::new(io::stdout())
+        }
+    }
+}
 
 impl TerminalOps for CrosstermTerminal {
     fn enable_raw_mode(&mut self) -> Result<(), AppError> {
@@ -32,33 +53,33 @@ impl TerminalOps for CrosstermTerminal {
     }
 
     fn enter_alternate_screen(&mut self) -> Result<(), AppError> {
-        let mut stdout = io::stdout();
-        execute!(stdout, EnterAlternateScreen).map_err(AppError::from)
+        let mut out = self.out();
+        execute!(out, EnterAlternateScreen).map_err(AppError::from)
     }
 
     fn leave_alternate_screen(&mut self) -> Result<(), AppError> {
-        let mut stdout = io::stdout();
-        execute!(stdout, LeaveAlternateScreen).map_err(AppError::from)
+        let mut out = self.out();
+        execute!(out, LeaveAlternateScreen).map_err(AppError::from)
     }
 
     fn hide_cursor(&mut self) -> Result<(), AppError> {
-        let mut stdout = io::stdout();
-        execute!(stdout, Hide).map_err(AppError::from)
+        let mut out = self.out();
+        execute!(out, Hide).map_err(AppError::from)
     }
 
     fn show_cursor(&mut self) -> Result<(), AppError> {
-        let mut stdout = io::stdout();
-        execute!(stdout, Show).map_err(AppError::from)
+        let mut out = self.out();
+        execute!(out, Show).map_err(AppError::from)
     }
 
     fn enable_mouse_capture(&mut self) -> Result<(), AppError> {
-        let mut stdout = io::stdout();
-        execute!(stdout, EnableMouseCapture).map_err(AppError::from)
+        let mut out = self.out();
+        execute!(out, EnableMouseCapture).map_err(AppError::from)
     }
 
     fn disable_mouse_capture(&mut self) -> Result<(), AppError> {
-        let mut stdout = io::stdout();
-        execute!(stdout, DisableMouseCapture).map_err(AppError::from)
+        let mut out = self.out();
+        execute!(out, DisableMouseCapture).map_err(AppError::from)
     }
 }
 

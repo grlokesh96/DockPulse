@@ -274,6 +274,9 @@ mod tests {
         log_limits: crate::logs::LogLimits::default(),
         diag: crate::config::DiagConfig::default(),
         record: crate::config::RecordConfig::default(),
+            record_runtime: None,
+            replay_runtime: None,
+            demo_speed: None,
         })
     }
 

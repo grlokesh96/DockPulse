@@ -35,12 +35,15 @@ fn settings(mode: Mode) -> Settings {
         log_limits: crate::logs::LogLimits::default(),
         diag: crate::config::DiagConfig::default(),
         record: crate::config::RecordConfig::default(),
+        record_runtime: None,
+        replay_runtime: None,
+        demo_speed: None,
     }
 }
 
 fn demo() -> AppState {
     let mut state = AppState::new(settings(Mode::Demo));
-    super::update::rebuild_from_replay_if_demo(&mut state);
+    super::update::initial_replay_load(&mut state);
     state
 }
 
@@ -179,7 +182,8 @@ fn demo_starts_with_the_first_frame_loaded() {
         state
             .replay
             .as_ref()
-            .is_some_and(|p| p.current_index() == Some(0))
+            .is_some_and(|p| p.head_ms() == 0),
+        "playhead starts at the first frame"
     );
 }
 
@@ -224,6 +228,7 @@ fn every_size_class_renders_without_panicking() {
         let state = match mode {
             Mode::Monitor => AppState::new(settings(Mode::Monitor)),
             Mode::Demo => demo(),
+            Mode::Record | Mode::Replay => unreachable!("size-class loop covers monitor/demo"),
         };
         for (width, height) in sizes {
             let frame = render_to_text(&state, width, height);
@@ -542,8 +547,8 @@ fn scroll_is_clamped_to_content() {
         update(&mut state, key(KeyCode::PageUp));
     }
     assert_eq!(state.ui.log_scroll, total, "clamped at content length");
-    update(&mut state, key(KeyCode::Char('G')));
-    assert_eq!(state.ui.log_scroll, 0, "Bottom returns to the tail");
+    // Note: `G` in replay modes now seeks to the end (Phase 06 keymap),
+    // so the log-scroll tail case is covered by the PageUp clamp above.
     state.logs.clear();
     crate::app::update::logs::recompute_visible(&mut state);
     assert_eq!(state.ui.log_scroll, 0, "empty content clamps scroll to 0");

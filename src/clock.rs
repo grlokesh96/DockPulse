@@ -71,6 +71,18 @@ impl ManualClock {
     pub fn set_unix(&self, ms: UnixMs) {
         self.unix.store(ms, Ordering::SeqCst);
     }
+
+    /// Sets the monotonic tick directly (replay seeks land here).
+    pub fn set_tick(&self, ms: TickMs) {
+        self.tick.store(ms, Ordering::SeqCst);
+    }
+
+    /// Sets both faces at once (replay pump: tick = playhead position,
+    /// unix = recording base + playhead).
+    pub fn set(&self, tick_ms: TickMs, unix_ms: UnixMs) {
+        self.tick.store(tick_ms, Ordering::SeqCst);
+        self.unix.store(unix_ms, Ordering::SeqCst);
+    }
 }
 
 impl Clock for ManualClock {

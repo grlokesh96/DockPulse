@@ -11,6 +11,7 @@ pub mod keys;
 pub mod layout;
 pub mod logs;
 pub mod overlays;
+pub mod replay;
 pub mod table;
 pub mod theme;
 pub mod widgets;
@@ -46,6 +47,9 @@ pub fn render(frame: &mut Frame<'_>, state: &AppState) {
         }) = state.ui.overlay
         {
             overlays::filter::render(frame, area, cursor, hide_stopped, want, &theme);
+        }
+        if let Some(Overlay::Scrubber { pos_ms }) = state.ui.overlay {
+            replay::render(frame, area, state, &theme, pos_ms);
         }
         overlays::notice::render(frame, area, state, &theme);
     }

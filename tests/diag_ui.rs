@@ -37,6 +37,9 @@ fn settings(theme: ThemeKind) -> Settings {
         log_limits: dockpulse::logs::LogLimits::default(),
         diag: DiagConfig::default(),
         record: dockpulse::config::RecordConfig::default(),
+        record_runtime: None,
+        replay_runtime: None,
+        demo_speed: None,
     }
 }
 
@@ -206,7 +209,7 @@ fn help_overlay_lists_diagnostic_keys() {
     let frame = render(&state, 160, 50);
     assert!(frame.contains("focus diagnostics"), "{frame}");
     assert!(frame.contains("incident timeline"), "{frame}");
-    assert!(frame.contains("expand diagnostic evidence"), "{frame}");
+    assert!(frame.contains("expand evidence"), "{frame}");
 }
 
 #[test]

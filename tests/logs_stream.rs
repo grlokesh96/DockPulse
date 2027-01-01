@@ -57,6 +57,9 @@ fn settings() -> Settings {
         log_limits: dockpulse::logs::LogLimits::default(),
         diag: dockpulse::config::DiagConfig::default(),
         record: dockpulse::config::RecordConfig::default(),
+        record_runtime: None,
+        replay_runtime: None,
+        demo_speed: None,
     }
 }
 

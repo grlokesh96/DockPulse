@@ -602,6 +602,40 @@ Phase 09 bench.
 
 ---
 
+## Phase 06 — Incident recording and offline replay
+
+**Implemented.** Schema `dockpulse.record/1` is frozen (JSON Lines,
+envelope `{v, seq, t_ms, kind, …}`; additive changes only, `/2` reserved).
+
+- `record` (bounded, `0600`, size/duration caps, `reason:"size_limit"`
+  finalisation, honest dropped/failed reporting), `replay <file>`
+  (streaming reader, capped seek index, scrubber overlay, truncated/gap
+  banners, fully offline), `demo --record` (byte-identical dump) and
+  `demo --speed`. Recording to stdout (`--output - --format jsonl`) puts
+  the UI on stderr so the payload stays clean. `report`/`check` remain
+  Phase 07.
+- One reducer serves live, record-tap, demo, and replay: recorded events
+  are re-fed through the same `update()` on a `ManualClock`; recorded
+  `finding` lines are ingested display-only. Determinism (R-4),
+  seek-equals-linear-playback (R-10), mock record→replay finding
+  identity (R-3), truncated tail (R-6), corrupt middle line → exit 2
+  (R-7), unknown future kind skipped/counted (R-8), scrubbed-environment
+  offline replay (R-9), `0600` (R-14), and the no-sensitive-fields byte
+  audit (R-15) are pinned by `tests/record_replay.rs` (18 tests) and
+  `tests/replay_offline.rs` (3 tests) plus fixtures under
+  `tests/fixtures/recordings/`.
+- Limits: line 1 MiB, queue 256 (counted drops), index 50 000 entries
+  (~500 ms spacing, 200-entry window), file bytes default 64 MiB.
+- Known limitations: Mount findings (D009) are not recorded (schema
+  subject is host|container only) and are not re-derived on replay;
+  duration/streak rules also re-derive in real 1 s-cadence recordings.
+  Recording failure at shutdown exits 1 after the UI restores.
+- Release binary 5,064,048 B (~4.83 MiB). fmt/clippy/audit/deny binaries
+  remain unavailable in the sandbox (`cargo check --all-targets` clean,
+  zero warnings).
+
+---
+
 ## Phase status board
 
 | Phase | Status | Evidence / blocker |
@@ -612,7 +646,7 @@ Phase 09 bench.
 | 03 Docker | **implemented** | 212 tests, PTY smokes, 3.91 MiB binary; live-daemon run unverified (no socket in sandbox); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 04 Logs + config | **implemented** | 297 tests, PTY smokes, 4.41 MiB binary; live-daemon log path unverified (no socket in sandbox); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 05 Diagnostics | **implemented** | 349 tests, PTY smokes, 4.47 MiB binary; thresholds partly config-defaulted where the PRD is silent (see Phase 05 section); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
-| 06 Record/replay | planned | depends on 05; schema `/1` freezes at its DoD |
+| 06 Record/replay | **implemented** | 401 tests, schema `/1` frozen, 4.83 MiB binary; R-1…R-15 pinned by `tests/record_replay.rs` + `tests/replay_offline.rs`; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 07 Automation | planned | depends on 06 |
 | 08 Podman + actions | planned | depends on 03/07 |
 | 09 Performance | planned | depends on 02–07 |
@@ -628,7 +662,7 @@ Phase 09 bench.
 | Terminal restore: normal, error, Ctrl+C, SIGINT, panic | verified (Linux x86_64) |
 | Reverse cleanup after partial failure | verified (fake terminal) |
 | Release profile `panic=unwind`, `strip=true` | verified |
-| Binary size < 10 MiB | measured 4.47 MiB (Phase 05) |
+| Binary size < 10 MiB | measured 4.83 MiB (Phase 06) |
 | Interactive dashboard, keymap, themes, ASCII, layout classes | verified (tests + pty smoke) |
 | Offline deterministic demo (replay) | verified (tests) |
 | Host metrics (CPU/mem/swap/disk/network) | verified (Linux x86_64 container; mocked-source tests for gaps/caps/resets) |
@@ -648,7 +682,8 @@ Phase 09 bench.
    chatty-container log check, `cargo fmt --check`,
    `cargo clippy --locked --all-targets -- -D warnings`,
    `cargo audit --deny warnings`, `cargo deny check`.
-3. Phase 06: incident recording/replay on the frozen `/1` schema —
-   `tests/fixtures/diag/demo_timeline.json` is the shared findings
-   contract; the recorder consumes engine deltas and timeline entries.
+3. Phase 07: `report`/`check` automation on the frozen `/1` reader
+   (R-11/R-12) — findings and timeline are already in the recording;
+   `tests/fixtures/diag/demo_timeline.json` remains the shared findings
+   contract.
 4. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.

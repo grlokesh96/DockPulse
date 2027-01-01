@@ -52,6 +52,10 @@ pub enum AppEvent {
         key: StreamKey,
         reason: LogEndReason,
     },
+    /// A finding carried by a recording, ingested during offline replay
+    /// (INCIDENT-REPLAY §4). Live mode never produces this event; the
+    /// recorder instead observes derived findings through the state.
+    Finding(crate::diag::Finding),
 }
 
 /// Side effects the reducer requests; executed by the runtime after

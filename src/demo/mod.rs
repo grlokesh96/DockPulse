@@ -1,17 +1,24 @@
-//! Deterministic offline demo: the fixed 12-minute, six-phase scenario from
-//! `docs/architecture/INCIDENT-REPLAY.md` §5.1.
+//! Deterministic offline demo: the fixed 12-minute, six-phase scenario
+//! from `docs/architecture/INCIDENT-REPLAY.md` §5.1, expressed as an
+//! in-memory `Vec<RecordEnvelope>` and played through the same replay
+//! engine (and the same app reducer) as a recorded file (Phase 06).
 //!
-//! Every value is an integer function of simulated seconds: no RNG, no clock,
-//! no Docker, no network. The same script therefore yields the same frames.
+//! Every value is an integer function of simulated seconds: no RNG, no
+//! clock, no Docker, no network. `demo --record` dumps exactly these
+//! envelopes as `dockpulse.record/1` lines, byte-identical across runs.
 
 use std::sync::Arc;
 
-use crate::app::state::{
-    ContainerId, ContainerRow, ContainerState, Health, LogLine, Severity, Trend,
-};
+use crate::app::state::{ContainerId, ContainerRow, ContainerState, Health, LogLine, Severity, Trend};
 use crate::engine::LogStreamKind;
 use crate::metrics::HostSample;
-use crate::replay::{ScriptEvent, Snapshot};
+use crate::record::{
+    schema::{
+        ContainerStatBody, HeaderBody, HeaderHost, HeaderOptions, HostMetricBody,
+        InventoryBody, InventoryContainer, LogBody, RecordEnvelope, RecordEvent, EndBody,
+    },
+    limits::SCHEMA,
+};
 
 /// Simulated duration in seconds (12 minutes).
 pub const DURATION_S: u64 = 720;
@@ -21,14 +28,154 @@ const GIB: u64 = 1024 * MIB;
 const HOST_MEM_TOTAL: u64 = 16 * GIB;
 const API_LIMIT: u64 = 512 * MIB;
 
-/// Builds one event per simulated second, from `t = 0` to `DURATION_S`.
-pub fn scenario() -> Vec<ScriptEvent> {
-    (0..=DURATION_S)
-        .map(|second| ScriptEvent {
-            t_ms: second * 1_000,
-            snapshot: snapshot_at(second),
-        })
-        .collect()
+/// Builds the full envelope list: header, one group per simulated
+/// second (`host_metric`, `inventory`, one `container_stat` per
+/// container, any `log` lines), and a closing `end`. Sequences are
+/// assigned strictly +1 from the header's 1; timestamps are relative
+/// milliseconds with `recorded_at_ms = 0`.
+pub fn scenario() -> Vec<RecordEnvelope> {
+    let mut events: Vec<RecordEnvelope> = Vec::with_capacity(720 * 6);
+    let mut seq: u64 = 0;
+    macro_rules! push {
+        ($t_ms:expr, $event:expr $(,)?) => {{
+            seq += 1;
+            events.push(RecordEnvelope {
+                seq,
+                t_ms: $t_ms,
+                event: $event,
+            });
+        }};
+    }
+
+    push!(
+        0,
+        RecordEvent::Header(HeaderBody {
+            schema: SCHEMA.to_owned(),
+            tool_version: env!("CARGO_PKG_VERSION").to_owned(),
+            recorded_at_ms: 0,
+            tick_ms: 1_000,
+            first_seq: 1,
+            options: HeaderOptions {
+                include_logs: true,
+                stats_every: 1_000,
+                // In-memory demo: no file cap applies.
+                max_bytes: 0,
+            },
+            host: HeaderHost::default(),
+        }),
+    );
+
+    for t in 0..=DURATION_S {
+        let t_ms = t * 1_000;
+        let host = host_at(t);
+        push!(t_ms, RecordEvent::HostMetric(host_metric_body(&host)));
+        let rows = [api_at(t), db_at(t), proxy_at(t)];
+        push!(
+            t_ms,
+            RecordEvent::Inventory(InventoryBody {
+                containers: rows.iter().map(|r| inventory_entry(r, t)).collect(),
+            }),
+        );
+        for row in &rows {
+            push!(t_ms, RecordEvent::ContainerStat(stat_body(row)));
+        }
+        for line in logs_at(t) {
+            push!(
+                t_ms,
+                RecordEvent::Log(LogBody {
+                    container: Some(crate::engine::short_id(&line.container).to_string()),
+                    stream: match line.stream {
+                        LogStreamKind::Stdout => "stdout".to_owned(),
+                        LogStreamKind::Stderr => "stderr".to_owned(),
+                    },
+                    text: line.text.to_string(),
+                }),
+            );
+        }
+    }
+
+    let last_seq = seq;
+    push!(
+        DURATION_S * 1_000,
+        RecordEvent::End(EndBody {
+            reason: "duration".to_owned(),
+            last_seq,
+            events: last_seq,
+            dropped_total: 0,
+            truncated: false,
+        }),
+    );
+    events
+}
+
+/// The exact bytes `demo --record` writes: one LF-terminated JSON line
+/// per envelope, in order. Byte-identical across runs and platforms.
+pub fn scenario_dump() -> String {
+    let mut out = String::new();
+    for env in scenario() {
+        if let Some(line) = crate::record::schema::to_line(env.seq, env.t_ms, &env.event) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn host_metric_body(host: &HostSample) -> HostMetricBody {
+    HostMetricBody {
+        cpu_pct: host.cpu_pct,
+        mem_used: host.mem_used,
+        mem_total: host.mem_total,
+        swap_used: host.swap_used,
+        net_rx_bps: host.net_rx_bps,
+        net_tx_bps: host.net_tx_bps,
+        disk_read_bps: host.disk_read_bps,
+        disk_write_bps: host.disk_write_bps,
+        load1: host.load1,
+        per_core: Some(host.per_core_pct.clone()),
+    }
+}
+
+fn inventory_entry(row: &ContainerRow, t: u64) -> InventoryContainer {
+    InventoryContainer {
+        id12: crate::engine::short_id(&row.id).to_string(),
+        name: row.name.to_string(),
+        image: row.image.to_string(),
+        state: row.state.label().to_owned(),
+        health: Some(row.health.label().to_owned()),
+        compose_project: row.project.as_ref().map(|p| p.to_string()),
+        ports: Vec::new(),
+        started_at_ms: Some(match row.name.as_ref() {
+            "api" => api_started_at(t) * 1_000,
+            _ => 0,
+        }),
+        mem_limit: row.mem_limit,
+        restart_count: row.restarts as u64,
+        exit_code: row.exit_code,
+        oom_killed: row.oom_killed,
+    }
+}
+
+fn stat_body(row: &ContainerRow) -> ContainerStatBody {
+    let mem_pct = match (row.mem_used, row.mem_limit) {
+        (Some(used), Some(limit)) if limit > 0 => {
+            Some(((used as f64 / limit as f64) * 1000.0).round() as f32 / 10.0)
+        }
+        _ => None,
+    };
+    ContainerStatBody {
+        id12: crate::engine::short_id(&row.id).to_string(),
+        cpu_pct: row.cpu_pct,
+        mem_used: row.mem_used,
+        mem_limit: row.mem_limit,
+        mem_pct,
+        net_rx_bps: row.net_rx_bps,
+        net_tx_bps: row.net_tx_bps,
+        blk_read_bps: row.blk_read_bps,
+        blk_write_bps: row.blk_write_bps,
+        restart_count: row.restarts as u64,
+        reset: false,
+    }
 }
 
 /// Linear integer interpolation from `(t0, v0)` to `(t1, v1)`, clamped at both ends.
@@ -47,18 +194,6 @@ fn ramp(t: u64, t0: u64, t1: u64, v0: u64, v1: u64) -> u64 {
 /// Tenths of a percent to `f32`, e.g. `405` becomes `40.5`.
 fn tenths(value: u64) -> f32 {
     value as f32 / 10.0
-}
-
-fn snapshot_at(t: u64) -> Snapshot {
-    Snapshot {
-        host: host_at(t),
-        containers: vec![api_at(t), db_at(t), proxy_at(t)],
-        logs: logs_at(t),
-        // Findings are no longer scripted here: the diagnostics engine
-        // derives them from these very samples through the reducer
-        // (Phase 05), exactly as in live mode.
-        findings: Vec::new(),
-    }
 }
 
 fn host_at(t: u64) -> HostSample {
@@ -373,15 +508,34 @@ mod tests {
     #[test]
     fn scenario_covers_twelve_minutes_once_per_second() {
         let events = scenario();
-        assert_eq!(events.len() as u64, DURATION_S + 1);
         assert_eq!(events.first().map(|e| e.t_ms), Some(0));
-        assert_eq!(events.last().map(|e| e.t_ms), Some(DURATION_S * 1_000));
-        assert!(events.windows(2).all(|pair| pair[0].t_ms < pair[1].t_ms));
+        assert_eq!(
+            events.last().map(|e| e.t_ms),
+            Some(DURATION_S * 1_000),
+            "the end envelope closes the 12 minutes"
+        );
+        assert!(
+            events.windows(2).all(|pair| pair[0].t_ms <= pair[1].t_ms),
+            "timestamps are non-decreasing"
+        );
+        assert!(
+            events.windows(2).all(|pair| pair[1].seq == pair[0].seq + 1),
+            "seq increases by exactly 1 per line"
+        );
+        assert_eq!(events.first().map(|e| e.seq), Some(1));
     }
 
     #[test]
     fn scenario_is_identical_across_builds() {
         assert_eq!(scenario(), scenario());
+    }
+
+    #[test]
+    fn dump_is_byte_identical_across_runs() {
+        assert_eq!(scenario_dump(), scenario_dump());
+        let dump = scenario_dump();
+        assert!(dump.ends_with('\n'));
+        assert_eq!(dump.lines().count(), scenario().len());
     }
 
     #[test]

@@ -13,6 +13,8 @@ pub struct Context {
     pub log_input: bool,
     pub focus: Panel,
     pub replay: bool,
+    /// Replay scrubber overlay open (`t` in replay modes).
+    pub scrubber: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,10 +69,20 @@ pub enum Action {
     TextInput(char),
     Backspace,
     SeekBy(i64),
+    SeekStart,
+    SeekEnd,
     TogglePlayback,
     Faster,
     Slower,
     ResetSpeed,
+    /// `t` in replay modes: open/close the scrubber overlay.
+    ToggleScrubber,
+    /// Scrubber: move the draft position.
+    ScrubBy(i64),
+    /// Scrubber: jump the playhead to the draft position.
+    ScrubJump,
+    /// `E` in replay modes: jump to the next finding.
+    NextFinding,
 }
 
 /// Help overlay rows: `(keys, description)`. This list is maintained by hand beside
@@ -86,7 +98,7 @@ pub const HELP_ROWS: &[(&str, &str)] = &[
     ("Tab / Shift+Tab", "next / previous panel"),
     ("R", "force a full redraw"),
     ("P", "pause / resume display updates (input stays live)"),
-    ("t", "cycle theme: dark, light, no-color"),
+    ("t", "cycle theme (in replay: scrubber overlay)"),
     ("j / Down, k / Up", "next / previous row (or scroll logs)"),
     ("PgDn / PgUp", "page down / up"),
     ("g / Home, G / End", "first / last row (demo: start / end)"),
@@ -94,7 +106,7 @@ pub const HELP_ROWS: &[(&str, &str)] = &[
     ("l", "focus logs"),
     ("d", "focus diagnostics"),
     ("i", "focus incident timeline"),
-    ("E", "expand diagnostic evidence"),
+    ("E", "expand evidence (in replay: next finding)"),
     ("s / S", "cycle sort column / reverse direction"),
     ("/", "filter by name or image (Enter keeps, Esc cancels)"),
     ("f", "filter menu: hide-stopped and lifecycle state (Enter applies)"),
@@ -108,10 +120,13 @@ pub const HELP_ROWS: &[(&str, &str)] = &[
     ("Space in logs", "freeze/unfreeze the log view"),
     ("a", "show / hide stopped containers"),
     ("x", "clear all filters"),
-    ("Space", "demo: play / pause"),
-    ("Left / Right", "demo: seek -10s / +10s (Shift: 60s)"),
-    (", / .", "demo: slower / faster"),
-    ("0", "demo: speed 1x"),
+    ("Space", "replay: play / pause"),
+    ("Left / Right", "replay: seek -10s / +10s (Shift: 60s)"),
+    (", / .", "replay: slower / faster"),
+    ("0", "replay: speed 1x"),
+    ("g / Home, G / End", "replay: first / last frame"),
+    ("t", "replay: scrubber (arrows move, Enter jumps)"),
+    ("E", "replay: next finding"),
 ];
 
 fn plain(key: &KeyEvent) -> bool {
@@ -151,6 +166,19 @@ pub fn action_for(key: KeyEvent, ctx: Context) -> Option<Action> {
         KeyCode::Tab => return Some(Action::FocusNext),
         KeyCode::BackTab => return Some(Action::FocusPrev),
         _ => {}
+    }
+
+    if ctx.scrubber {
+        return match key.code {
+            KeyCode::Left => Some(Action::ScrubBy(if shift { -60_000 } else { -10_000 })),
+            KeyCode::Right => Some(Action::ScrubBy(if shift { 60_000 } else { 10_000 })),
+            KeyCode::Char('j') | KeyCode::Down => Some(Action::ScrubBy(-10_000)),
+            KeyCode::Char('k') | KeyCode::Up => Some(Action::ScrubBy(10_000)),
+            KeyCode::Enter => Some(Action::ScrubJump),
+            KeyCode::Char('t') => Some(Action::ToggleScrubber),
+            KeyCode::Char('q') => Some(Action::Quit),
+            _ => None,
+        };
     }
 
     if ctx.overlay {
@@ -195,6 +223,10 @@ pub fn action_for(key: KeyEvent, ctx: Context) -> Option<Action> {
             KeyCode::Char(',') => return Some(Action::Slower),
             KeyCode::Char('.') => return Some(Action::Faster),
             KeyCode::Char('0') => return Some(Action::ResetSpeed),
+            KeyCode::Char('g') | KeyCode::Home => return Some(Action::SeekStart),
+            KeyCode::Char('G') | KeyCode::End => return Some(Action::SeekEnd),
+            KeyCode::Char('t') => return Some(Action::ToggleScrubber),
+            KeyCode::Char('E') => return Some(Action::NextFinding),
             _ => {}
         }
     }
@@ -240,6 +272,7 @@ mod tests {
         log_input: false,
         focus: Panel::Containers,
         replay: false,
+        scrubber: false,
     };
     const LOGS: Context = Context {
         focus: Panel::Logs,
@@ -255,6 +288,12 @@ mod tests {
     };
     const FILTER: Context = Context {
         filter_input: true,
+        ..MAIN
+    };
+    const SCRUBBER: Context = Context {
+        overlay: true,
+        replay: true,
+        scrubber: true,
         ..MAIN
     };
 
@@ -339,6 +378,17 @@ mod tests {
             (key(KeyCode::Char(',')), DEMO, Some(Action::Slower)),
             (key(KeyCode::Char('.')), DEMO, Some(Action::Faster)),
             (key(KeyCode::Char('0')), DEMO, Some(Action::ResetSpeed)),
+            (key(KeyCode::Char('g')), DEMO, Some(Action::SeekStart)),
+            (key(KeyCode::Home), DEMO, Some(Action::SeekStart)),
+            (key(KeyCode::Char('G')), DEMO, Some(Action::SeekEnd)),
+            (key(KeyCode::End), DEMO, Some(Action::SeekEnd)),
+            (key(KeyCode::Char('t')), DEMO, Some(Action::ToggleScrubber)),
+            (key(KeyCode::Char('E')), DEMO, Some(Action::NextFinding)),
+            // Scrubber overlay bindings (Phase 06).
+            (key(KeyCode::Left), SCRUBBER, Some(Action::ScrubBy(-10_000))),
+            (shifted(KeyCode::Right), SCRUBBER, Some(Action::ScrubBy(60_000))),
+            (key(KeyCode::Enter), SCRUBBER, Some(Action::ScrubJump)),
+            (key(KeyCode::Char('t')), SCRUBBER, Some(Action::ToggleScrubber)),
             (key(KeyCode::Left), MAIN, None),
             (key(KeyCode::Char('q')), OVERLAY, Some(Action::Quit)),
             (key(KeyCode::Char('j')), OVERLAY, Some(Action::Down)),

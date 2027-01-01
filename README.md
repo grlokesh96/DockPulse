@@ -54,6 +54,29 @@ Run the deterministic, offline demo:
 ./target/release/dockpulse demo
 ```
 
+Record a live incident to a bounded
+[`dockpulse.record/1`](docs/architecture/INCIDENT-REPLAY.md) JSON Lines file
+(owner-only, `0600` on Unix) and replay it fully offline — no daemon,
+socket, collector, or network is involved, and nothing in the file is
+trusted until validated:
+
+```sh
+# record for at most 10 minutes (Ctrl+C stops sooner, cleanly):
+./target/release/dockpulse record --duration 10m --output incident.jsonl
+# replay with playback controls (Space, Left/Right, ,/. speed, t scrubber):
+./target/release/dockpulse replay incident.jsonl
+# dump the embedded demo scenario as a recording (byte-identical):
+./target/release/dockpulse demo --record demo.jsonl
+```
+
+Recordings exclude environment variables, commands, log text, hostnames,
+and image digests by default (`--include-logs` opts log lines in). Replay
+runs through the same reducer as live mode on a `ManualClock`, supports
+seeking with identical state to linear playback, and flags truncated or
+gapped files in the header. See
+[INCIDENT-REPLAY](docs/architecture/INCIDENT-REPLAY.md) for the frozen
+schema.
+
 On Windows, the corresponding executable is `target\release\dockpulse.exe`.
 
 ## Configuration
@@ -94,7 +117,7 @@ timeline_max = 500         # incident-timeline retention
 ```
 
 Environment variables: `DOCKPULSE_HOST`, `DOCKPULSE_REFRESH` (ms),
-`DOCKPULSE_THEME`, `DOCKPULSE_LOG` (recording opt-in for a later phase),
+`DOCKPULSE_THEME`, `DOCKPULSE_LOG` (recording opt-in),
 `DOCKPULSE_DIAG_ENABLED`, `DOCKPULSE_DIAG_RULES` (comma-separated rule ids).
 `NO_COLOR` and `TERM=dumb` force the no-color theme. Flags include
 `--config <path>` (required to exist), `--log-tail`, and `--mouse`.
