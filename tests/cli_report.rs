@@ -282,6 +282,8 @@ fn report_findings_match_replay_findings() {
         record_runtime: None,
         replay_runtime: None,
         demo_speed: None,
+        allow_actions: false,
+        engine: dockpulse::engine::discovery::EngineKind::Auto,
     };
 
     // Replay side.

@@ -36,6 +36,15 @@ impl From<std::io::Error> for AppError {
     }
 }
 
+/// Remediation for engine-socket permission failures (rootless Podman
+/// and Docker alike). DockPulse runs unprivileged: it never suggests
+/// `sudo`, never chmods anything, and never writes to the socket's
+/// directory — the fix is group membership or the rootless socket path.
+pub const PERMISSION_REMEDIATION: &str = "permission denied on the engine socket; \
+check socket group membership, or use the rootless socket \
+(unix://$XDG_RUNTIME_DIR/docker.sock or unix://$XDG_RUNTIME_DIR/podman/podman.sock); \
+DockPulse runs unprivileged and never elevates privileges";
+
 /// Automation outcome and the single exit-code mapping every command
 /// shares (Phase 07 Task 1; see PRODUCT-REQUIREMENTS §6):
 ///

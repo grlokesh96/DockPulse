@@ -32,7 +32,7 @@ use crate::{
     cli::{CheckFormat, FailOn, Mode, Settings},
     clock::{Clock, RealClock},
     diag::Severity,
-    engine::{endpoint, Engine},
+    engine::Engine,
     error::Outcome,
     metrics::host::SysinfoSource,
     report::{Completeness, FindingGroups, FindingSummary},
@@ -159,13 +159,17 @@ async fn run_live(
     rounds: usize,
     deadline: Duration,
 ) -> Result<CheckOutcome, String> {
-    let endpoint =
-        endpoint::resolve(settings.docker_host.as_deref()).map_err(|e| e.to_string())?;
-    let engine =
-        tokio::time::timeout(Duration::from_secs(5), crate::engine::docker::connect(&endpoint))
-            .await
-            .map_err(|_| "timed out connecting to container engine".to_owned())?
-            .map_err(|e| e.to_string())?;
+    let source = crate::engine::discovery::EngineSource::Discover {
+        kind: settings.engine,
+        explicit: settings.docker_host.clone(),
+    };
+    let (engine, _endpoint) = tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::engine::discovery::connect_source(&source),
+    )
+    .await
+    .map_err(|_| "timed out connecting to container engine".to_owned())?
+    .map_err(|e| crate::engine::discovery::remediate(e).to_string())?;
     evaluate_live_engine(engine.as_ref(), opts, settings, interval, rounds, deadline).await
 }
 
@@ -276,6 +280,8 @@ fn headless_settings(settings: &Settings) -> Settings {
         record_runtime: None,
         replay_runtime: None,
         demo_speed: None,
+        allow_actions: false,
+        engine: crate::engine::discovery::EngineKind::Auto,
     }
 }
 

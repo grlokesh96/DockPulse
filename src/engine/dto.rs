@@ -278,12 +278,74 @@ pub fn event_from_message(v: &Value) -> Option<LifecycleEvent> {
     })
 }
 
+/// Normalizes one libpod `State` string onto Docker `State.Status`
+/// vocabulary before mapping. Unknown strings pass through and become
+/// `Unknown` downstream — never guessed.
+pub fn docker_state_string_from_libpod(raw: &str) -> &str {
+    match raw {
+        "configured" | "stopped" => "exited",
+        "paused" => "paused",
+        _ => raw,
+    }
+}
+
+/// True when a `/version` payload identifies a Podman server. The
+/// compat API carries `Version` like `5.x`; the libpod API carries
+/// `Version` like `5.x` plus `LibpodVersion`. The `Components` array's
+/// `Name: podman` entry is the most reliable marker across both.
+pub fn version_indicates_podman(v: &Value) -> bool {
+    if let Some(components) = v.get("Components").and_then(Value::as_array) {
+        if components
+            .iter()
+            .any(|c| str_at(c, "Name") == Some("podman"))
+        {
+            return true;
+        }
+    }
+    v.get("LibpodVersion").is_some()
+}
+
+/// Maps one Podman libpod `GET /libpod/containers/json` entry. The
+/// compat endpoint is preferred (Docker-mapped output above); this
+/// covers libpod's `names`/`state`/`status` spellings when only those
+/// arrive.
+pub fn container_from_libpod_list(v: &Value) -> Option<ContainerInfo> {
+    let id = validate_container_id(str_at(v, "Id")?)?;
+    let name = v
+        .get("names")
+        .and_then(Value::as_array)
+        .and_then(|names| names.first())
+        .and_then(Value::as_str)
+        .map_or_else(String::new, clean_name);
+    let state_raw = str_at(v, "state").unwrap_or_default();
+    let state = parse_container_state(docker_state_string_from_libpod(state_raw));
+    let status_text = str_at(v, "status").unwrap_or_default();
+    Some(ContainerInfo {
+        id,
+        name: name.into(),
+        image: clean_image(str_at(v, "Image").unwrap_or_default()).into(),
+        state,
+        health: health_hint(status_text),
+        status: bounded(status_text.trim(), 256).into(),
+        created_at_ms: u64_at(v, "Created").and_then(|secs| secs.checked_mul(1_000)),
+        started_at_ms: None,
+        finished_at_ms: None,
+        restart_count: 0,
+        exit_code: None,
+        oom_killed: false,
+        mem_limit: None,
+        ports: Vec::new(),
+        compose_project: compose_project(v.get("Labels")),
+    })
+}
+
 /// Maps one `/version` response.
 pub fn version_from_response(v: &Value) -> EngineInfo {
     EngineInfo {
         server_version: str_at(v, "Version").map(|s| bounded(s.trim(), 64)),
         api_version: str_at(v, "ApiVersion").map(|s| bounded(s.trim(), 32)),
         os_type: str_at(v, "Os").map(|s| bounded(s.trim(), 32)),
+        is_podman: version_indicates_podman(v),
     }
 }
 

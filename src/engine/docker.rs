@@ -41,6 +41,18 @@ pub struct DockerEngine {
     docker: Docker,
 }
 
+/// Builds the underlying client without a connection check (Podman's
+/// compat API needs the same negotiate-but-no-ping connect variant).
+pub(crate) fn connect_client(endpoint: &Endpoint) -> Result<Docker, EngineError> {
+    connect_raw(endpoint)
+}
+
+/// Negotiates the API version and wraps the client in a `DockerEngine`.
+pub(crate) async fn docker_from_client(docker: Docker) -> Result<DockerEngine, EngineError> {
+    let docker = docker.negotiate_version().await.map_err(map_error)?;
+    Ok(DockerEngine { docker })
+}
+
 /// Connects to `endpoint`, negotiates the API version, and returns the
 /// engine. Connection failures are returned, not retried — retry cadence is
 /// the collector/health machine's job.
@@ -89,6 +101,36 @@ fn connect_raw(endpoint: &Endpoint) -> Result<Docker, EngineError> {
                 .map_err(map_error)
         }
     }
+}
+
+impl DockerEngine {
+    /// One-shot stats for one container, as a JSON value. Shared with
+    /// the Podman adapter, whose compat `stats` payload is passed
+    /// through the same `dto::stats_from_response` mapping — CPU/memory
+    /// math is therefore byte-for-byte identical across engines.
+    ///
+    /// The caller owns the timeout; this helper does exactly one
+    /// request and never retries.
+    pub(crate) async fn stats_json(
+        docker: &Docker,
+        id: &str,
+    ) -> Result<serde_json::Value, EngineError> {
+        let options = StatsOptions {
+            stream: false,
+            one_shot: true,
+        };
+        let mut stream = docker.stats(id, Some(options));
+        match stream.next().await {
+            Some(Ok(response)) => serde_json::to_value(&response).map_err(|_| {
+                EngineError::InvalidResponse("stats response could not be read".into())
+            }),
+            Some(Err(error)) => Err(map_error(error)),
+            None => Err(EngineError::InvalidResponse(
+                "stats stream ended without data".into(),
+            )),
+        }
+    }
+
 }
 
 impl Engine for DockerEngine {
@@ -152,23 +194,8 @@ impl Engine for DockerEngine {
         id: &'a ContainerId,
     ) -> EngineFuture<'a, ContainerStatsRaw> {
         Box::pin(async move {
-            let options = StatsOptions {
-                stream: false,
-                one_shot: true,
-            };
-            let mut stream = self.docker.stats(&id.0, Some(options));
-            match stream.next().await {
-                Some(Ok(response)) => {
-                    let value = serde_json::to_value(&response).map_err(|_| {
-                        EngineError::InvalidResponse("stats response could not be read".into())
-                    })?;
-                    Ok(dto::stats_from_response(&value, id))
-                }
-                Some(Err(error)) => Err(map_error(error)),
-                None => Err(EngineError::InvalidResponse(
-                    "stats stream ended without data".into(),
-                )),
-            }
+            let value = Self::stats_json(&self.docker, &id.0).await?;
+            Ok(dto::stats_from_response(&value, id))
         })
     }
 
@@ -235,6 +262,41 @@ impl Engine for DockerEngine {
                 Err(error) => Some(Err(map_error(error))),
             }
         }))
+    }
+
+    // Lifecycle actions. Reachable ONLY through the guarded action flow
+    // (`crate::actions`): an `--allow-actions` flag, a planned
+    // `ActionRequest`, and an in-date confirmation are all required
+    // before the guard issues exactly one of these calls, with no
+    // retries. The 10s deadline is the guard's (`ACTION_TIMEOUT`).
+    fn start_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(async move {
+            self.docker
+                .start_container(&id.0, None::<bollard::query_parameters::StartContainerOptions>)
+                .await
+                .map_err(map_error)?;
+            Ok(())
+        })
+    }
+
+    fn stop_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(async move {
+            self.docker
+                .stop_container(&id.0, None::<bollard::query_parameters::StopContainerOptions>)
+                .await
+                .map_err(map_error)?;
+            Ok(())
+        })
+    }
+
+    fn restart_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(async move {
+            self.docker
+                .restart_container(&id.0, None::<bollard::query_parameters::RestartContainerOptions>)
+                .await
+                .map_err(map_error)?;
+            Ok(())
+        })
     }
 }
 

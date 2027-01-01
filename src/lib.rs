@@ -2,6 +2,7 @@
 //! so tests and the demo can exercise the same reducer and renderer without a TTY.
 #![forbid(unsafe_code)]
 
+pub mod actions;
 pub mod app;
 pub mod check;
 pub mod cli;

@@ -39,9 +39,9 @@ performance or terminal claim exists yet.
 | Docker Desktop (Windows, WSL2 backend) | planned | `npipe:////./pipe/docker_engine` | `pipe` feature required in Bollard |
 | Docker Engine on WSL2 (in-distro) | planned | unix socket inside WSL | run DockPulse inside WSL for best fidelity |
 | Colima / Rancher Desktop / OrbStack (macOS) | unverified | Docker-compatible socket | expected to work |
-| Podman, rootful (Linux) | planned (Phase 08) | `unix:///run/podman/podman.sock` | compat API |
-| Podman, rootless (Linux) | planned (Phase 08) | `unix://$XDG_RUNTIME_DIR/podman/podman.sock` | first probe candidate |
-| Podman machine (macOS/Windows) | unverified | `podman system connection` socket | needs manual verification |
+| Podman, rootful (Linux) | unverified (implemented Phase 08) | `unix:///run/podman/podman.sock` | compat API over shared Bollard transport; fixture-mapped + unit-tested, no live daemon exercised yet |
+| Podman, rootless (Linux) | unverified (implemented Phase 08) | `unix://$XDG_RUNTIME_DIR/podman/podman.sock` | first Podman probe candidate in `auto`; block-I/O reported absent (renders `-`) |
+| Podman machine (macOS/Windows) | unverified | `podman system connection` socket | manual step documented (`--host` with the printed socket); needs manual verification |
 | Docker over TCP (`tcp://`) | planned | explicit `--host` only | warning: unencrypted; trust boundary widened |
 | Docker over TLS / SSH | **unsupported** | — | no TLS/SSH features compiled in (ADR-0006) |
 | containerd/CRI, Kubernetes | unsupported | — | out of scope |

@@ -82,6 +82,15 @@ pub enum Overlay {
     /// Replay scrubber (`t` in replay modes): `pos_ms` is the draft
     /// playhead; Enter jumps, Esc cancels.
     Scrubber { pos_ms: u64 },
+    /// Guarded-actions menu (`A`, only with `--allow-actions` in live
+    /// monitor/record): pick start/stop/restart for the selected
+    /// container. `cursor` indexes `ActionKind::ALL`.
+    Actions { cursor: u8 },
+    /// Action confirmation dialog. The planned request itself lives
+    /// in `AppState::pending_action` (keeping `Overlay: Copy`); this
+    /// variant only carries which button is focused — Cancel by
+    /// default, always.
+    ConfirmAction { focus_confirm: bool },
 }
 
 /// Live recording status for the header (refreshed from the writer
@@ -911,6 +920,17 @@ pub struct AppState {
     pub engine_stale_notice_shown: bool,
     /// Latest engine wall-clock stamp (Unix ms); drives uptime math.
     pub engine_now_unix: UnixMs,
+    /// Selection label (`docker unix:///…` / `podman unix:///…`) for
+    /// action dialogs and audit records; computed once at construction
+    /// from Settings (credentials already redacted).
+    pub engine_label: String,
+    /// `--allow-actions` for this invocation (copied from Settings;
+    /// already forced off outside live monitor/record modes).
+    pub allow_actions: bool,
+    /// The planned action awaiting confirmation (`Some` exactly while
+    /// the `ConfirmAction` overlay is open). `None` in every other
+    /// context — the reducer is the only writer.
+    pub pending_action: Option<crate::actions::ActionRequest>,
     /// Log stream generation counter; bumps on every target switch so late
     /// batches from a previous stream are discarded by the reducer.
     pub stream_gen: u64,
@@ -968,6 +988,10 @@ impl AppState {
     /// replay-bearing modes get the one `ManualClock` that stamps
     /// replayed events.
     pub fn new(mut settings: Settings) -> Self {
+        let engine_label = crate::engine::discovery::selection_label(
+            settings.engine,
+            settings.docker_host.as_deref(),
+        );
         let mut recorder: Option<Recorder> = None;
         let mut recording: Option<RecordingStatus> = None;
         let mut record_path: Option<std::path::PathBuf> = None;
@@ -1050,6 +1074,9 @@ impl AppState {
             engine_error_notice_shown: false,
             engine_stale_notice_shown: false,
             engine_now_unix: 0,
+            engine_label,
+            allow_actions: settings.allow_actions,
+            pending_action: None,
             stream_gen: 0,
             log_key: None,
             log_status: LogStreamStatus::Idle,
@@ -1362,6 +1389,8 @@ mod tests {
             record_runtime: None,
             replay_runtime: None,
             demo_speed: None,
+            allow_actions: false,
+            engine: crate::engine::discovery::EngineKind::Auto,
         });
         for i in 0..(NOTICE_CAP * 3) {
             state.notify(format!("n{i}"), Severity::Info);

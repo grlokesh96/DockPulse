@@ -26,8 +26,7 @@ use crate::{
     app::{event::AppEvent, state::ContainerId},
     clock::{Clock, TickMs},
     engine::{
-        docker,
-        endpoint::Endpoint,
+        discovery::{connect_source, EngineSource},
         health::HealthMachine,
         stats::PrevSample,
         ConnectionState, ContainerInfo, Engine, EngineError, EngineHealth,
@@ -340,9 +339,13 @@ async fn bounded_call<T>(
 
 /// Production loop: connect (with health-machine backoff), poll until the
 /// connection is declared lost, repeat. Runs until `cancel` is set or the
-/// UI drops the receiver.
+/// UI drops the receiver. `source` decides the endpoint: a fixed one
+/// (legacy/test paths) or discovery by `--engine` selection — the
+/// collector re-probes on every reconnect cycle in discovery mode, so
+/// a daemon that comes back (or a socket that appears) is picked up
+/// without an app restart.
 pub async fn run_engine_collector(
-    endpoint: Result<Endpoint, EngineError>,
+    source: EngineSource,
     config: CollectorConfig,
     clock: Arc<dyn Clock>,
     tx: mpsc::Sender<AppEvent>,
@@ -350,22 +353,18 @@ pub async fn run_engine_collector(
 ) {
     let mut collector = EngineCollector::new(config.clone(), clock);
     while !cancel.load(Ordering::Relaxed) {
-        // An unparseable explicit endpoint is a configuration error: report
+        // An unparseable fixed endpoint is a configuration error: report
         // it through the health machine (slow fixed retry) like any other
         // connection failure instead of crashing the collector task.
-        let endpoint = match &endpoint {
-            Ok(endpoint) => endpoint.clone(),
-            Err(error) => {
-                let delay = collector.record_connect_failure(&tx, error);
-                if sleep_or_cancel(delay, &cancel).await {
-                    return;
-                }
-                continue;
+        if let EngineSource::Fixed(Err(error)) = &source {
+            let delay = collector.record_connect_failure(&tx, error);
+            if sleep_or_cancel(delay, &cancel).await {
+                return;
             }
-        };
-        let engine = match tokio::time::timeout(REQUEST_TIMEOUT, docker::connect(&endpoint)).await
-        {
-            Ok(Ok(engine)) => engine,
+            continue;
+        }
+        let engine = match tokio::time::timeout(REQUEST_TIMEOUT, connect_source(&source)).await {
+            Ok(Ok((engine, _endpoint))) => engine,
             Ok(Err(error)) => {
                 let delay = collector.record_connect_failure(&tx, &error);
                 if sleep_or_cancel(delay, &cancel).await {

@@ -54,6 +54,9 @@ pub enum RecordEvent {
     Dropped(DroppedBody),
     /// Log lines; recorded only with `--include-logs`.
     Log(LogBody),
+    /// Guarded lifecycle-action audit (Phase 08, additive to /1).
+    /// Old readers skip it as an unknown kind.
+    Action(ActionBody),
     End(EndBody),
 }
 
@@ -68,6 +71,7 @@ impl RecordEvent {
             Self::Finding(_) => "finding",
             Self::Dropped(_) => "dropped",
             Self::Log(_) => "log",
+            Self::Action(_) => "action",
             Self::End(_) => "end",
         }
     }
@@ -170,6 +174,26 @@ pub struct LifecycleBody {
     pub at_ms: u64,
 }
 
+/// Audit record for one guarded lifecycle action (ADR-0012):
+/// operation, target, state at plan time, engine endpoint label,
+/// result bucket, and a stable reason code. Never carries
+/// credentials, environment values, or payloads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActionBody {
+    /// `start|stop|restart`.
+    pub action: String,
+    pub id12: String,
+    /// Container state label observed at plan time.
+    pub state_before: String,
+    /// Redacted endpoint label (`docker unix:///…` etc.).
+    pub endpoint: String,
+    /// `done|rejected|failed`.
+    pub result: String,
+    /// Stable reason code (`expired`, `identity_changed`, …); absent
+    /// on success.
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FindingBody {
     /// Rule code, e.g. `D004`.
@@ -255,6 +279,14 @@ pub fn approx_bytes(event: &RecordEvent) -> usize {
         }
         RecordEvent::Dropped(b) => 64 + b.channel.len(),
         RecordEvent::Log(b) => 48 + b.text.len() + s(&b.container),
+        RecordEvent::Action(b) => {
+            96 + b.action.len()
+                + b.id12.len()
+                + b.state_before.len()
+                + b.endpoint.len()
+                + b.result.len()
+                + s(&b.reason)
+        }
         RecordEvent::End(_) => 96,
     }
 }
@@ -431,6 +463,17 @@ pub fn to_line(seq: u64, t_ms: u64, event: &RecordEvent) -> Option<String> {
             map.insert("stream".to_owned(), Value::from(b.stream.clone()));
             map.insert("text".to_owned(), Value::from(b.text.clone()));
         }
+        RecordEvent::Action(b) => {
+            map.insert("action".to_owned(), Value::from(b.action.clone()));
+            map.insert("id12".to_owned(), Value::from(b.id12.clone()));
+            map.insert(
+                "state_before".to_owned(),
+                Value::from(b.state_before.clone()),
+            );
+            map.insert("endpoint".to_owned(), Value::from(b.endpoint.clone()));
+            map.insert("result".to_owned(), Value::from(b.result.clone()));
+            put_opt_str(&mut map, "reason", &b.reason);
+        }
         RecordEvent::End(b) => {
             map.insert("reason".to_owned(), Value::from(b.reason.clone()));
             map.insert("last_seq".to_owned(), Value::from(b.last_seq));
@@ -545,6 +588,7 @@ pub fn parse_line(line: &str) -> Result<RecordEnvelope, ParseError> {
             stream: req_string(map, "stream")?,
             text: req_string(map, "text")?,
         }),
+        "action" => RecordEvent::Action(parse_action(map)?),
         "end" => RecordEvent::End(EndBody {
             reason: req_string(map, "reason")?,
             last_seq: req_u64(map, "last_seq")?,
@@ -564,6 +608,19 @@ pub fn parse_line(line: &str) -> Result<RecordEnvelope, ParseError> {
         }
     };
     Ok(RecordEnvelope { seq, t_ms, event })
+}
+
+fn parse_action(map: &Map<String, Value>) -> Result<ActionBody, ParseError> {
+    // Lenient on prose fields (future reason codes must not make old
+    // recordings unreadable), strict on identity.
+    Ok(ActionBody {
+        action: req_string(map, "action")?,
+        id12: req_id12(map)?,
+        state_before: opt_string(map, "state_before").unwrap_or_else(|| "unknown".to_owned()),
+        endpoint: opt_string(map, "endpoint").unwrap_or_default(),
+        result: req_string(map, "result")?,
+        reason: opt_string(map, "reason"),
+    })
 }
 
 fn parse_per_core(map: &Map<String, Value>) -> Result<Option<Vec<f32>>, ParseError> {

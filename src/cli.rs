@@ -211,6 +211,26 @@ pub enum ThemeArg {
     NoColor,
 }
 
+/// Engine selection for `--engine`. `auto` probes the platform Docker
+/// socket first, then the Podman candidates (rootless, then rootful).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum EngineArg {
+    #[default]
+    Auto,
+    Docker,
+    Podman,
+}
+
+impl From<EngineArg> for crate::engine::discovery::EngineKind {
+    fn from(arg: EngineArg) -> Self {
+        match arg {
+            EngineArg::Auto => Self::Auto,
+            EngineArg::Docker => Self::Docker,
+            EngineArg::Podman => Self::Podman,
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "dockpulse",
@@ -259,6 +279,24 @@ pub struct Cli {
     /// Backlog lines requested when a container log stream starts (0 = live only).
     #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(0..=10_000))]
     pub log_tail: Option<u64>,
+
+    /// Engine to talk to: `auto` (Docker socket first, then Podman),
+    /// `docker`, or `podman`. An explicit `--host` always wins.
+    #[arg(long, global = true, value_enum)]
+    pub engine: Option<EngineArg>,
+
+    /// Read-only mode (the default): DockPulse never sends a mutating
+    /// request. This flag only affirms the default; it conflicts with
+    /// `--allow-actions`.
+    #[arg(long, global = true)]
+    pub read_only: bool,
+
+    /// Allow guarded container lifecycle actions (start/stop/restart)
+    /// behind an explicit confirmation dialog. Off by default; never
+    /// persisted to a config file. Has no effect in demo, replay,
+    /// check, or report modes.
+    #[arg(long, global = true, conflicts_with = "read_only")]
+    pub allow_actions: bool,
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -372,11 +410,28 @@ pub struct Settings {
     pub replay_runtime: Option<ReplayRuntime>,
     /// Demo playback speed override (`demo --speed`).
     pub demo_speed: Option<Speed>,
+    /// Guarded lifecycle actions permitted this invocation. Derived
+    /// from `--allow-actions` and forced off outside live monitor /
+    /// record modes; never read from a config file.
+    pub allow_actions: bool,
+    /// Engine selection (`--engine`); default `Auto`.
+    pub engine: crate::engine::discovery::EngineKind,
 }
 
 pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 impl Cli {
+    /// `--allow-actions`, gated to the live interactive modes. Demo,
+    /// replay, check, and report force it off — those paths can never
+    /// execute an action regardless of flags.
+    fn actions_permitted(&self) -> bool {
+        self.allow_actions && matches!(self.mode(), Mode::Monitor | Mode::Record)
+    }
+
+    fn engine_kind(&self) -> crate::engine::discovery::EngineKind {
+        self.engine.unwrap_or_default().into()
+    }
+
     pub fn mode(&self) -> Mode {
         match &self.command {
             Some(Commands::Demo { .. }) => Mode::Demo,
@@ -535,6 +590,8 @@ impl Cli {
                 record_runtime: None,
                 replay_runtime: None,
                 demo_speed: None,
+                allow_actions: self.actions_permitted(),
+                engine: self.engine_kind(),
             },
             warnings,
         ))
@@ -562,6 +619,8 @@ impl Cli {
                 record_runtime: None,
                 replay_runtime: None,
                 demo_speed: None,
+                allow_actions: self.actions_permitted(),
+                engine: self.engine_kind(),
             },
         }
     }

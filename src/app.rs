@@ -27,10 +27,14 @@ use tokio::{
 };
 
 use crate::{
+    actions::{ActionGuard, ActionOutcome, ActionRequest},
     cli::{Mode, Settings},
     clock::{Clock, RealClock},
     collect::{ENGINE_QUEUE, run_engine_collector, CollectorConfig},
-    engine::{LifecycleAction, LifecycleEvent, endpoint, short_id},
+    engine::{
+        discovery::{connect_source, EngineSource},
+        LifecycleAction, LifecycleEvent, short_id,
+    },
     error::AppError,
     logs::{LOG_QUEUE, LogStreamManager},
     metrics::{
@@ -40,8 +44,8 @@ use crate::{
     record::{
         FinaliseReason, RecordStats,
         schema::{
-            ContainerStatBody, DroppedBody, FindingBody, HostMetricBody, InventoryBody,
-            InventoryContainer, LifecycleBody, LogBody, RecordEvent,
+            ActionBody, ContainerStatBody, DroppedBody, FindingBody, HostMetricBody,
+            InventoryBody, InventoryContainer, LifecycleBody, LogBody, RecordEvent,
         },
     },
     terminal::{CrosstermTerminal, TerminalGuard},
@@ -150,6 +154,7 @@ fn run_ui(
 ) -> (Result<(), AppError>, Option<(RecordStats, Option<std::path::PathBuf>)>) {
     let mode = settings.mode;
     let docker_host = settings.docker_host.clone();
+    let engine_kind = settings.engine;
     let refresh_ms = settings.refresh_ms;
     let mouse = settings.mouse;
     let record_ui_to_stderr = settings
@@ -199,8 +204,18 @@ fn run_ui(
     // Demo mode gets a disabled manager; monitor mode connects lazily on
     // the first StartLogs effect (never contacts Docker at startup here).
     let (log_tx, log_rx) = mpsc::channel(LOG_QUEUE);
+    // One selection source for collector, log manager, and the action
+    // executor: they can never silently talk to different engines.
+    let engine_source = EngineSource::Discover {
+        kind: engine_kind,
+        explicit: docker_host.clone(),
+    };
+    let engine_tx_for_actions = engine_tx
+        .as_ref()
+        .expect("engine sender present before collector spawn")
+        .clone();
     let mut log_manager = if live {
-        LogStreamManager::with_endpoint(endpoint::resolve(docker_host.as_deref()))
+        LogStreamManager::with_source(engine_source.clone())
     } else {
         LogStreamManager::disabled()
     };
@@ -242,7 +257,7 @@ fn run_ui(
             let cancel = Arc::clone(&cancel);
             let clock: Arc<dyn Clock> = clock.clone();
             let engine_tx = engine_tx.take().expect("engine sender present once");
-            let resolved = endpoint::resolve(docker_host.as_deref());
+            let source = engine_source.clone();
             let interval = Duration::from_millis(refresh_ms.max(250));
             tokio::spawn(async move {
                 let host_mem_total = tokio::task::spawn_blocking(|| {
@@ -257,7 +272,7 @@ fn run_ui(
                 .ok()
                 .flatten();
                 run_engine_collector(
-                    resolved,
+                    source,
                     CollectorConfig::new(interval, host_mem_total),
                     clock,
                     engine_tx,
@@ -278,6 +293,8 @@ fn run_ui(
             log_rx,
             log_tx,
             &mut log_manager,
+            engine_tx_for_actions,
+            live.then(|| engine_source.clone()),
             clock.clone(),
             &interrupt.flag(),
             |state| {
@@ -342,6 +359,8 @@ pub async fn run_loop<D>(
     mut log_rx: mpsc::Receiver<AppEvent>,
     log_tx: mpsc::Sender<AppEvent>,
     log_manager: &mut LogStreamManager,
+    engine_tx: mpsc::Sender<AppEvent>,
+    action_source: Option<EngineSource>,
     clock: Arc<dyn Clock>,
     interrupt: &AtomicBool,
     mut draw: D,
@@ -473,9 +492,31 @@ where
         }
         if !pending_effects.is_empty() && !state.quit {
             let effects = std::mem::take(&mut pending_effects);
-            log_manager
-                .apply(&effects, &log_tx, state.log_tail, clock.clone())
-                .await;
+            let mut log_effects: Vec<Effect> = Vec::new();
+            for effect in effects {
+                match effect {
+                    Effect::ExecuteAction(request) => {
+                        spawn_guarded_action(
+                            action_source.clone(),
+                            engine_tx.clone(),
+                            clock.clone(),
+                            request,
+                        );
+                    }
+                    Effect::ActionAudit(outcome) => {
+                        if let Some(recorder) = &state.recorder {
+                            recorder
+                                .record_now(&RecordEvent::Action(action_body(&outcome)));
+                        }
+                    }
+                    other => log_effects.push(other),
+                }
+            }
+            if !log_effects.is_empty() {
+                log_manager
+                    .apply(&log_effects, &log_tx, state.log_tail, clock.clone())
+                    .await;
+            }
         }
     }
 }
@@ -501,6 +542,97 @@ fn apply_changed(
     effects.extend(changed.effects);
     if let Some(event) = hook_event {
         record_hook(state, &event);
+    }
+}
+
+/// Spawns one guarded-action execution on a background task. The
+/// task connects through the session's engine source, re-validates
+/// (expiry, identity, state) against a fresh inspection, and issues
+/// exactly one mutation call — see `crate::actions::execute`. The
+/// outcome returns as `AppEvent::ActionResult` on the engine channel.
+fn spawn_guarded_action(
+    source: Option<EngineSource>,
+    tx: mpsc::Sender<AppEvent>,
+    clock: Arc<dyn Clock>,
+    request: ActionRequest,
+) {
+    tokio::spawn(async move {
+        let outcome = run_guarded_action(source.as_ref(), &request, clock.as_ref()).await;
+        let _ = tx.send(AppEvent::ActionResult(outcome)).await;
+    });
+}
+
+async fn run_guarded_action(
+    source: Option<&EngineSource>,
+    request: &ActionRequest,
+    clock: &dyn Clock,
+) -> ActionOutcome {
+    let fallback_label = match source {
+        Some(EngineSource::Discover { kind, explicit }) => {
+            crate::engine::discovery::selection_label(*kind, explicit.as_deref())
+        }
+        _ => "docker (unavailable)".to_owned(),
+    };
+    let Some(source) = source else {
+        return ActionOutcome::from_result(
+            request,
+            fallback_label,
+            Err(crate::actions::ActionError::Engine(
+                crate::engine::EngineError::Unavailable("no engine configured".into()),
+            )),
+            clock.now_tick(),
+        );
+    };
+    let connected = tokio::time::timeout(
+        crate::collect::REQUEST_TIMEOUT,
+        connect_source(source),
+    )
+    .await;
+    let (engine, endpoint) = match connected {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(error)) => {
+            return ActionOutcome::from_result(
+                request,
+                fallback_label,
+                Err(crate::actions::ActionError::Engine(error)),
+                clock.now_tick(),
+            );
+        }
+        Err(_) => {
+            return ActionOutcome::from_result(
+                request,
+                fallback_label,
+                Err(crate::actions::ActionError::Engine(
+                    crate::engine::EngineError::Timeout,
+                )),
+                clock.now_tick(),
+            );
+        }
+    };
+    let label = match source {
+        EngineSource::Discover { kind, .. } => {
+            format!("{} {}", kind.as_str(), endpoint.describe())
+        }
+        EngineSource::Fixed(_) => format!("docker {}", endpoint.describe()),
+    };
+    let result = match ActionGuard::confirm(request.clone(), clock.now_tick()) {
+        Ok(guard) => {
+            crate::actions::execute(engine.as_ref(), &guard, clock.now_tick()).await
+        }
+        Err(error) => Err(error),
+    };
+    ActionOutcome::from_result(request, label, result, clock.now_tick())
+}
+
+/// Maps a terminal action outcome onto its recording audit body.
+fn action_body(outcome: &ActionOutcome) -> ActionBody {
+    ActionBody {
+        action: outcome.kind.label().to_owned(),
+        id12: short_id(&outcome.id),
+        state_before: outcome.state_before.label().to_owned(),
+        endpoint: outcome.endpoint.clone(),
+        result: outcome.result.label().to_owned(),
+        reason: outcome.reason.clone(),
     }
 }
 

@@ -28,6 +28,18 @@ struct MockState {
     fail_next: usize,
     fail_next_error: Option<EngineError>,
     calls: HashMap<&'static str, usize>,
+    /// Programmed result for `start_container` (default: success).
+    start_result: Option<Result<(), EngineError>>,
+    /// Programmed result for `stop_container` (default: success).
+    stop_result: Option<Result<(), EngineError>>,
+    /// Programmed result for `restart_container` (default: success).
+    restart_result: Option<Result<(), EngineError>>,
+    /// Every restart call's target id, in order (retry assertions).
+    restart_calls: Vec<ContainerId>,
+    /// Every stop call's target id, in order.
+    stop_calls: Vec<ContainerId>,
+    /// When true, `restart_container` hangs forever (timeout tests).
+    restart_hang: bool,
 }
 
 pub struct MockEngine {
@@ -105,6 +117,43 @@ impl MockEngine {
         let mut state = self.lock();
         state.fail_next = count;
         state.fail_next_error = Some(error);
+    }
+
+    /// Programs the result of `start_container` (default: success).
+    /// `fail_next_calls` takes precedence, mirroring other methods.
+    pub fn set_start_result(&self, result: Result<(), EngineError>) {
+        self.lock().start_result = Some(result);
+    }
+
+    /// Programs the result of `stop_container` (default: success).
+    pub fn set_stop_result(&self, result: Result<(), EngineError>) {
+        self.lock().stop_result = Some(result);
+    }
+
+    /// Programs the result of `restart_container` (default: success).
+    pub fn set_restart_result(&self, result: Result<(), EngineError>) {
+        self.lock().restart_result = Some(result);
+    }
+
+    /// `restart_container` records its call, then hangs forever (the
+    /// spawn must be cancelled by the caller's timeout).
+    pub fn set_restart_hang(&self, hang: bool) {
+        self.lock().restart_hang = hang;
+    }
+
+    /// Total lifecycle-action calls (`start`/`stop`/`restart`
+    /// containers). Security tests assert this stays 0 in read-only
+    /// and demo/replay contexts.
+    pub fn action_calls(&self) -> usize {
+        let state = self.lock();
+        state.calls.get("start_container").copied().unwrap_or(0)
+            + state.calls.get("stop_container").copied().unwrap_or(0)
+            + state.calls.get("restart_container").copied().unwrap_or(0)
+    }
+
+    /// Target ids of every `restart_container` call, in order.
+    pub fn restart_call_ids(&self) -> Vec<ContainerId> {
+        self.lock().restart_calls.clone()
     }
 
     /// How often `method` ("ping", "list_containers", ...) was invoked.
@@ -261,6 +310,49 @@ impl Engine for MockEngine {
         } else {
             Box::pin(base)
         }
+    }
+
+    fn start_container<'a>(&'a self, _id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            if let Some(error) = Self::enter(&mut state, "start_container") {
+                return Err(error);
+            }
+            state.start_result.clone().unwrap_or(Ok(()))
+        })
+    }
+
+    fn stop_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            if let Some(error) = Self::enter(&mut state, "stop_container") {
+                return Err(error);
+            }
+            state.stop_calls.push(id.clone());
+            state.stop_result.clone().unwrap_or(Ok(()))
+        })
+    }
+
+    fn restart_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(async move {
+            // Scope the guard so it is released before any await (the
+            // future must stay Send); a hang test cancels by timeout.
+            let (hang, result) = {
+                let mut state = self.lock();
+                if let Some(error) = Self::enter(&mut state, "restart_container") {
+                    return Err(error);
+                }
+                state.restart_calls.push(id.clone());
+                (
+                    state.restart_hang,
+                    state.restart_result.clone().unwrap_or(Ok(())),
+                )
+            };
+            if hang {
+                futures_util::future::pending::<()>().await;
+            }
+            result
+        })
     }
 }
 
