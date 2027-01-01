@@ -3,6 +3,7 @@
 
 pub mod containers;
 pub mod engine;
+pub mod logs;
 pub mod overlays;
 pub mod ui;
 
@@ -26,13 +27,18 @@ pub const HOST_STALE_MS: u64 = 3_000;
 pub const ENGINE_STALE_MS: u64 = 3_000;
 
 pub fn update(state: &mut AppState, event: AppEvent) -> Changed {
-    match event {
+    let mut changed = match event {
         AppEvent::Tick(now) => tick(state, now),
         AppEvent::Input(key) => match keys::action_for(key, context(state)) {
             Some(action) => dispatch(state, action),
             None => Changed::NONE,
         },
-        AppEvent::Resize(_, _) => Changed::REDRAW,
+        AppEvent::Resize(width, height) => {
+            state.ui.width = width;
+            state.ui.height = height;
+            Changed::REDRAW
+        }
+        AppEvent::Mouse(event) => ui::mouse(state, event),
         AppEvent::HostSample(sample) => apply_host_sample(state, sample),
         AppEvent::HostError(error) => apply_host_error(state, error),
         AppEvent::EngineHealth(health) => engine::apply_engine_health(state, health),
@@ -49,17 +55,28 @@ pub fn update(state: &mut AppState, event: AppEvent) -> Changed {
         AppEvent::EngineEvents { epoch, events } => {
             engine::apply_engine_events(state, epoch, events)
         }
+        AppEvent::LogBatch(batch) => logs::apply_log_batch(state, batch),
+        AppEvent::LogStreamEnded { key, reason } => logs::apply_log_ended(state, key, reason),
         AppEvent::Shutdown => {
             state.quit = true;
             Changed::NONE
         }
+    };
+    // Stream-target sync runs after every event: selection, pin, focus, or
+    // engine-epoch changes queue start/stop effects for the runtime.
+    let mut effects = std::mem::take(&mut changed.effects);
+    if logs::sync_log_target(state, &mut effects) {
+        changed.redraw = true;
     }
+    changed.effects = effects;
+    changed
 }
 
 pub(crate) fn context(state: &AppState) -> Context {
     Context {
         overlay: state.ui.overlay.is_some(),
         filter_input: state.ui.filter_input.is_some(),
+        log_input: state.ui.log_search_input.is_some(),
         focus: state.ui.focus,
         replay: state.replay.is_some(),
     }
@@ -89,7 +106,13 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
         Action::FocusLogs => ui::focus(state, Panel::Logs),
         Action::FocusDiagnostics => ui::focus(state, Panel::Diagnostics),
         Action::Enter => {
-            if state.ui.filter_input.is_some() {
+            if state.ui.log_search_input.is_some() {
+                logs::submit_search(state)
+            } else if matches!(state.ui.overlay, Some(Overlay::Filter { .. })) {
+                containers::apply_filter_menu(state)
+            } else if state.ui.overlay.is_some() {
+                Changed::NONE
+            } else if state.ui.filter_input.is_some() {
                 containers::submit_filter(state)
             } else {
                 ui::focus(state, Panel::Details)
@@ -107,10 +130,36 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
         Action::CycleSort => containers::cycle_sort(state),
         Action::ReverseSort => containers::reverse_sort(state),
         Action::StartFilter => containers::start_filter(state),
-        Action::TextInput(c) => containers::text_input(state, c),
-        Action::Backspace => containers::backspace(state),
+        Action::TextInput(c) => {
+            if state.ui.log_search_input.is_some() {
+                logs::search_text_input(state, c)
+            } else {
+                containers::text_input(state, c)
+            }
+        }
+        Action::Backspace => {
+            if state.ui.log_search_input.is_some() {
+                logs::search_backspace(state)
+            } else {
+                containers::backspace(state)
+            }
+        }
+        Action::StartLogSearch => logs::start_search(state),
+        Action::LogNextMatch => logs::step_match(state, true),
+        Action::LogPrevMatch => logs::step_match(state, false),
+        Action::ToggleLogPin => logs::toggle_pin(state),
+        Action::ToggleLogWrap => logs::toggle_wrap(state),
+        Action::ToggleLogTimestamps => logs::toggle_timestamps(state),
+        Action::ToggleLogFreeze => logs::toggle_frozen(state),
+        Action::ToggleLogStdout => logs::toggle_stream(state, crate::engine::LogStreamKind::Stdout),
+        Action::ToggleLogStderr => logs::toggle_stream(state, crate::engine::LogStreamKind::Stderr),
         Action::ToggleStopped => containers::toggle_stopped(state),
         Action::ClearFilters => containers::clear_filters(state),
+        Action::OpenFilterMenu => containers::open_filter_menu(state),
+        Action::ToggleGroupCollapse => containers::toggle_group_collapse(state),
+        Action::PrevGroup => containers::prev_group(state),
+        Action::NextGroup => containers::next_group(state),
+        Action::FilterCycle(forward) => containers::filter_menu_cycle(state, forward),
         Action::SeekBy(ms) => ui::seek_by(state, ms),
         Action::TogglePlayback => ui::toggle_playback(state),
         Action::Faster => ui::speed(state, true),
@@ -120,7 +169,9 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
 }
 
 fn escape(state: &mut AppState) -> Changed {
-    if state.ui.overlay.is_some() {
+    if state.ui.log_search_input.is_some() {
+        logs::cancel_search(state)
+    } else if state.ui.overlay.is_some() {
         state.ui.overlay = None;
         Changed::REDRAW
     } else if state.ui.filter_input.is_some() {
@@ -136,6 +187,9 @@ fn escape(state: &mut AppState) -> Changed {
 fn navigate(state: &mut AppState, action: Action) -> Changed {
     if let Some(Overlay::Help { .. }) = state.ui.overlay {
         return overlays::scroll_help(state, action);
+    }
+    if matches!(state.ui.overlay, Some(Overlay::Filter { .. })) {
+        return containers::filter_menu_nav(state, action);
     }
     if matches!(action, Action::Top | Action::Bottom) && state.replay.is_some() {
         return ui::seek_edge(state, action == Action::Bottom);
@@ -162,7 +216,10 @@ fn tick(state: &mut AppState, now: u64) -> Changed {
     redraw |= stale_host_notice(state, now);
     redraw |= stale_engine_notice(state, now);
     redraw |= playback_tick(state, dt);
-    Changed { redraw }
+    Changed {
+        redraw,
+        effects: Vec::new(),
+    }
 }
 
 /// A live host that stopped delivering (collector alive but channel quiet)
@@ -320,8 +377,10 @@ pub(crate) fn apply_snapshot(state: &mut AppState, snapshot: &Snapshot) {
             .collect(),
     );
     for line in &snapshot.logs {
-        state.logs.push(sanitize::sanitize_line(line));
+        // Ingestion boundary: the store sanitizes + truncates (demo path).
+        state.logs.push_line(line.clone());
     }
+    logs::recompute_visible(state);
     state.findings = snapshot
         .findings
         .iter()

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::app::state::{
     ContainerId, ContainerRow, ContainerState, Finding, Health, LogLine, Severity, Trend,
 };
+use crate::engine::LogStreamKind;
 use crate::metrics::HostSample;
 use crate::replay::{ScriptEvent, Snapshot};
 
@@ -196,6 +197,7 @@ fn api_at(t: u64) -> ContainerRow {
         id: ContainerId::new("5b1e0c3a9d21"),
         name: Arc::from("api"),
         image: Arc::from("app:2.4.1"),
+        project: Some(Arc::from("shop")),
         state,
         health,
         cpu_pct: cpu,
@@ -235,6 +237,7 @@ fn db_at(t: u64) -> ContainerRow {
         id: ContainerId::new("c0ffee0db001"),
         name: Arc::from("db"),
         image: Arc::from("postgres:16.3"),
+        project: Some(Arc::from("shop")),
         state: ContainerState::Running,
         health: Health::Healthy,
         cpu_pct: Some(3.1),
@@ -272,6 +275,7 @@ fn proxy_at(t: u64) -> ContainerRow {
         id: ContainerId::new("9e7d0a4f2b6c"),
         name: Arc::from("proxy"),
         image: Arc::from("nginx:1.27"),
+        project: None,
         state: ContainerState::Running,
         health: Health::None,
         cpu_pct: Some(1.0),
@@ -310,10 +314,15 @@ fn logs_at(t: u64) -> Vec<LogLine> {
     let db = ContainerId::new("c0ffee0db001");
     let proxy = ContainerId::new("9e7d0a4f2b6c");
     let line = |container: &ContainerId, severity: Severity, text: &str| LogLine {
-        t_ms: t * 1_000,
+        at: t * 1_000,
+        source_ts: None,
         container: container.clone(),
-        severity,
+        stream: match severity {
+            Severity::Info | Severity::Ok => LogStreamKind::Stdout,
+            Severity::Warn | Severity::Crit => LogStreamKind::Stderr,
+        },
         text: Arc::from(text),
+        truncated: false,
     };
     match t {
         0 => vec![

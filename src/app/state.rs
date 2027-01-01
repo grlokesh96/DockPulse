@@ -1,20 +1,24 @@
 //! The single owned application state. Only the reducer (`update`) mutates it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::{
     cli::{Mode, Settings},
     clock::{TickMs, UnixMs},
     engine::EngineHealth,
-    metrics::{HostSample, history::HostHistory, history::Ring},
+    logs::{LogFilter, LogLimits, LogStreamStatus, StreamKey},
+    metrics::{HostSample, history::HostHistory},
     replay::Player,
     ui::theme::ThemeKind,
 };
 
+/// Log types live in `crate::logs`; re-exported here so existing paths
+/// (`state::LogLine`, `state::LogStore`) keep working.
+pub use crate::logs::{LogLine, LogStore};
+
 pub const NOTICE_CAP: usize = 8;
 pub const NOTICE_TTL_MS: TickMs = 8_000;
-pub const LOG_CAP: usize = 200;
 pub const FINDING_CAP: usize = 32;
 pub const FILTER_INPUT_CAP: usize = 64;
 
@@ -64,6 +68,13 @@ impl Panel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Overlay {
     Help { scroll: u16 },
+    /// Filter menu (`f`): hide-stopped/state edits stay a draft until
+    /// Enter applies them (Esc discards).
+    Filter {
+        cursor: u8,
+        hide_stopped: bool,
+        state: Option<ContainerState>,
+    },
 }
 
 /// Legacy source tag: demo rows are scripted; monitor rows arrive from the
@@ -87,6 +98,25 @@ pub struct UiState {
     pub filter_previous: String,
     /// Lines scrolled up from the bottom of the logs panel.
     pub log_scroll: usize,
+    /// Log search text being typed (`/` in the logs panel), if open.
+    pub log_search_input: Option<String>,
+    /// Query to restore if the search prompt is cancelled with Esc.
+    pub log_query_before_input: String,
+    /// Wrap long log lines in the panel.
+    pub log_wrap: bool,
+    /// Show daemon timestamps (vs receive times) in the log gutter.
+    pub log_show_ts: bool,
+    /// Freeze the log view (stream keeps buffering into the bounded ring).
+    pub log_frozen: bool,
+    /// Visible-line count captured when the log view froze; the panel
+    /// renders at most this many lines while frozen.
+    pub log_frozen_len: usize,
+    /// Position within the matched-lines list for n/N navigation.
+    pub log_match_pos: usize,
+    /// Last known terminal size (set by Resize); mouse hit-testing and
+    /// layout-sensitive behaviour need it.
+    pub width: u16,
+    pub height: u16,
 }
 
 impl UiState {
@@ -100,6 +130,15 @@ impl UiState {
             filter_input: None,
             filter_previous: String::new(),
             log_scroll: 0,
+            log_search_input: None,
+            log_query_before_input: String::new(),
+            log_wrap: false,
+            log_show_ts: true,
+            log_frozen: false,
+            log_frozen_len: 0,
+            log_match_pos: 0,
+            width: 80,
+            height: 24,
         }
     }
 }
@@ -191,6 +230,9 @@ pub struct ContainerRow {
     pub id: ContainerId,
     pub name: Arc<str>,
     pub image: Arc<str>,
+    /// Compose project label (`com.docker.compose.project`), sanitized;
+    /// `None` for containers outside any compose project.
+    pub project: Option<Arc<str>>,
     pub state: ContainerState,
     pub health: Health,
     pub cpu_pct: Option<f32>,
@@ -332,16 +374,23 @@ pub struct Filter {
     pub text: String,
     /// Hide exited, created and dead containers (`a` toggles).
     pub hide_stopped: bool,
+    /// Restrict to one lifecycle state (the `f` filter menu).
+    pub state: Option<ContainerState>,
 }
 
 impl Filter {
     pub fn is_active(&self) -> bool {
-        !self.text.is_empty() || self.hide_stopped
+        !self.text.is_empty() || self.hide_stopped || self.state.is_some()
     }
 
     pub fn matches(&self, row: &ContainerRow) -> bool {
         if self.hide_stopped && row.state.is_stopped() {
             return false;
+        }
+        if let Some(want) = self.state {
+            if row.state != want {
+                return false;
+            }
         }
         if self.text.is_empty() {
             return true;
@@ -349,6 +398,14 @@ impl Filter {
         let needle = self.text.to_lowercase();
         row.name.to_lowercase().contains(&needle) || row.image.to_lowercase().contains(&needle)
     }
+}
+
+/// One rendered table line: a compose-group header (project, member
+/// count, collapsed flag) or a container row (index into row storage).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableLine {
+    Group(Arc<str>, usize, bool),
+    Row(usize),
 }
 
 /// Container rows plus a derived, sorted and filtered index. Sorting and
@@ -361,6 +418,11 @@ pub struct ContainerTable {
     sort: SortKey,
     descending: bool,
     filter: Filter,
+    /// Render lines: group headers interleaved with the same rows as
+    /// `visible` (collapsed-group members appear only on their header).
+    display: Vec<TableLine>,
+    /// Projects whose groups are collapsed.
+    collapsed: HashSet<Arc<str>>,
     cursor: usize,
 }
 
@@ -373,6 +435,8 @@ impl Default for ContainerTable {
             sort: SortKey::Cpu,
             descending: true,
             filter: Filter::default(),
+            display: Vec::new(),
+            collapsed: HashSet::new(),
             cursor: 0,
         }
     }
@@ -429,6 +493,11 @@ impl ContainerTable {
 
     pub fn get(&self, id: &ContainerId) -> Option<&ContainerRow> {
         self.index.get(id).map(|&i| &self.rows[i])
+    }
+
+    /// Row by storage index (rendering `TableLine::Row` entries).
+    pub fn row_at(&self, idx: usize) -> Option<&ContainerRow> {
+        self.rows.get(idx)
     }
 
     pub fn row_mut(&mut self, id: &ContainerId) -> Option<&mut ContainerRow> {
@@ -509,6 +578,105 @@ impl ContainerTable {
         self.rebuild(keep);
     }
 
+    /// Render lines (group headers + rows) in display order.
+    pub fn display(&self) -> &[TableLine] {
+        &self.display
+    }
+
+    /// True when the display contains at least one group header.
+    pub fn has_groups(&self) -> bool {
+        self.display.iter().any(|line| matches!(line, TableLine::Group(..)))
+    }
+
+    pub fn collapsed_count(&self) -> usize {
+        self.collapsed.len()
+    }
+
+    /// Position of `row_idx` (row-storage index) in the selectable visible
+    /// list, when currently shown.
+    pub fn visible_position_of_row(&self, row_idx: usize) -> Option<usize> {
+        self.visible.iter().position(|&i| i == row_idx)
+    }
+
+    /// Display-line position of the current selection (rendering/mouse).
+    pub fn display_cursor_pos(&self) -> Option<usize> {
+        let row_idx = *self.visible.get(self.cursor)?;
+        self.display
+            .iter()
+            .position(|line| *line == TableLine::Row(row_idx))
+    }
+
+    pub fn select_visible_index(&mut self, idx: usize) {
+        if !self.visible.is_empty() {
+            self.cursor = idx.min(self.visible.len() - 1);
+        }
+    }
+
+    /// Toggles collapse of the selected row's project group. Returns the
+    /// project and its new collapsed state, or `None` when the selection
+    /// has no project.
+    pub fn toggle_group_collapse(&mut self) -> Option<(Arc<str>, bool)> {
+        // Selected row's group; when the selection is unprojected, expand
+        // the first collapsed group (collapsed members cannot be reached
+        // by cursor, so this keeps every group expandable by keyboard).
+        let project = match self.selected().and_then(|row| row.project.clone()) {
+            Some(project) => project,
+            None => self.collapsed.iter().min()?.clone(),
+        };
+        let keep = self.selected().map(|row| row.id.clone());
+        let now_collapsed = if self.collapsed.contains(project.as_ref()) {
+            self.collapsed.remove(project.as_ref());
+            false
+        } else {
+            self.collapsed.insert(project.clone());
+            true
+        };
+        self.rebuild(keep);
+        Some((project, now_collapsed))
+    }
+
+    /// Moves the selection to the first row of the next project group
+    /// (the unprojected tail counts as a group).
+    pub fn select_next_group(&mut self) {
+        let Some(current) = self.selected().map(|row| row.project.clone()) else {
+            return;
+        };
+        for idx in (self.cursor + 1)..self.visible.len() {
+            if self.rows[self.visible[idx]].project != current {
+                self.cursor = idx;
+                return;
+            }
+        }
+    }
+
+    /// Moves the selection to the start of the current group, or of the
+    /// previous group when already at a group start.
+    pub fn select_prev_group(&mut self) {
+        if self.visible.is_empty() || self.cursor == 0 {
+            return;
+        }
+        let project_at = |idx: usize, rows: &[ContainerRow], visible: &[usize]| {
+            rows[visible[idx]].project.clone()
+        };
+        let current = project_at(self.cursor, &self.rows, &self.visible);
+        let mut start = self.cursor;
+        while start > 0 && project_at(start - 1, &self.rows, &self.visible) == current {
+            start -= 1;
+        }
+        if start < self.cursor {
+            self.cursor = start;
+            return;
+        }
+        let previous = project_at(start - 1, &self.rows, &self.visible);
+        let mut prev_start = start - 1;
+        while prev_start > 0
+            && project_at(prev_start - 1, &self.rows, &self.visible) == previous
+        {
+            prev_start -= 1;
+        }
+        self.cursor = prev_start;
+    }
+
     fn move_cursor(&mut self, delta: isize) {
         if self.visible.is_empty() {
             self.cursor = 0;
@@ -521,13 +689,60 @@ impl ContainerTable {
     fn rebuild(&mut self, keep: Option<ContainerId>) {
         let rows = &self.rows;
         let filter = &self.filter;
-        let mut visible: Vec<usize> = (0..rows.len())
+        let mut matched: Vec<usize> = (0..rows.len())
             .filter(|&i| filter.matches(&rows[i]))
             .collect();
         let sort = self.sort;
         let descending = self.descending;
-        // `sort_by` is stable, so equal keys keep insertion order.
-        visible.sort_by(|&a, &b| compare_rows(sort, descending, &rows[a], &rows[b]));
+        let collapsed = &self.collapsed;
+        // Compose grouping: project groups first (name order, unprojected
+        // rows last); the active sort applies within each group. `sort_by`
+        // is stable, so equal keys keep insertion order.
+        use std::cmp::Ordering;
+        matched.sort_by(|&a, &b| {
+            match (rows[a].project.as_deref(), rows[b].project.as_deref()) {
+                (Some(x), Some(y)) => match x.cmp(y) {
+                    Ordering::Equal => compare_rows(sort, descending, &rows[a], &rows[b]),
+                    other => other,
+                },
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => compare_rows(sort, descending, &rows[a], &rows[b]),
+            }
+        });
+        // Display lines (group headers + rows) and the selectable index.
+        // Collapsed groups contribute only their header line.
+        let mut display: Vec<TableLine> = Vec::with_capacity(matched.len());
+        let mut visible: Vec<usize> = Vec::with_capacity(matched.len());
+        let mut i = 0;
+        while i < matched.len() {
+            let row_idx = matched[i];
+            match rows[row_idx].project.clone() {
+                Some(project) => {
+                    let mut j = i + 1;
+                    while j < matched.len()
+                        && rows[matched[j]].project.as_deref() == Some(project.as_ref())
+                    {
+                        j += 1;
+                    }
+                    let is_collapsed = collapsed.contains(project.as_ref());
+                    display.push(TableLine::Group(project, j - i, is_collapsed));
+                    if !is_collapsed {
+                        for &member in &matched[i..j] {
+                            display.push(TableLine::Row(member));
+                            visible.push(member);
+                        }
+                    }
+                    i = j;
+                }
+                None => {
+                    display.push(TableLine::Row(row_idx));
+                    visible.push(row_idx);
+                    i += 1;
+                }
+            }
+        }
+        self.display = display;
         self.visible = visible;
 
         self.cursor = keep
@@ -560,14 +775,6 @@ fn compare_rows(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogLine {
-    pub t_ms: TickMs,
-    pub container: ContainerId,
-    pub severity: Severity,
-    pub text: Arc<str>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub id: &'static str,
     pub severity: Severity,
@@ -585,42 +792,6 @@ pub struct DropCounters {
     pub consecutive_failures: u32,
 }
 
-/// Bounded log history shared across containers; the logs panel filters by selection.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LogStore {
-    lines: Ring<LogLine>,
-}
-
-impl LogStore {
-    pub fn new() -> Self {
-        Self {
-            lines: Ring::with_capacity(LOG_CAP),
-        }
-    }
-
-    pub fn push(&mut self, line: LogLine) {
-        self.lines.push(line);
-    }
-
-    pub fn clear(&mut self) {
-        self.lines.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.lines.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
-
-    pub fn for_container<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> impl Iterator<Item = &'a LogLine> + 'a {
-        self.lines.iter().filter(move |line| &line.container == id)
-    }
-}
 
 impl Default for LogStore {
     fn default() -> Self {
@@ -654,6 +825,23 @@ pub struct AppState {
     pub engine_stale_notice_shown: bool,
     /// Latest engine wall-clock stamp (Unix ms); drives uptime math.
     pub engine_now_unix: UnixMs,
+    /// Log stream generation counter; bumps on every target switch so late
+    /// batches from a previous stream are discarded by the reducer.
+    pub stream_gen: u64,
+    /// The stream the reducer currently wants (None = no log stream).
+    pub log_key: Option<StreamKey>,
+    pub log_status: LogStreamStatus,
+    /// Pinned log container: stream follows it while set, ignoring the
+    /// table selection (single-container pin; FR-L-09 multi-pin deferred).
+    pub log_pinned: Option<ContainerId>,
+    pub log_filter: LogFilter,
+    /// Precomputed visible-line indices for the panel (recomputed on
+    /// store/filter/target change; never per frame).
+    pub log_visible: Vec<usize>,
+    /// Retention limits from configuration.
+    pub log_limits: LogLimits,
+    /// Backlog lines requested when a stream starts (`--log-tail`).
+    pub log_tail: usize,
     pub notices: VecDeque<Notice>,
     pub replay: Option<Player>,
     pub now: TickMs,
@@ -683,10 +871,10 @@ impl AppState {
             epoch: 0,
             ui: UiState::new(settings.theme, settings.ascii),
             containers: ContainerTable::default(),
-            logs: LogStore::new(),
+            logs: LogStore::with_limits(settings.log_limits),
             findings: Vec::new(),
             host: HostSample::default(),
-            history: HostHistory::new(),
+            history: HostHistory::with_capacity(settings.history_samples),
             host_counters: DropCounters::default(),
             host_last_ok: None,
             host_error_notice_shown: false,
@@ -696,6 +884,14 @@ impl AppState {
             engine_error_notice_shown: false,
             engine_stale_notice_shown: false,
             engine_now_unix: 0,
+            stream_gen: 0,
+            log_key: None,
+            log_status: LogStreamStatus::Idle,
+            log_pinned: None,
+            log_filter: LogFilter::new(),
+            log_visible: Vec::new(),
+            log_limits: settings.log_limits,
+            log_tail: settings.log_tail,
             notices: VecDeque::with_capacity(NOTICE_CAP),
             replay,
             now: 0,
@@ -725,6 +921,7 @@ mod tests {
             id: ContainerId::new(id),
             name: Arc::from(name),
             image: Arc::from("img:1"),
+            project: None,
             state: ContainerState::Running,
             health: Health::None,
             status: Arc::from(""),
@@ -793,6 +990,7 @@ mod tests {
         table.set_filter(Filter {
             text: "PRO".into(),
             hide_stopped: false,
+            state: None,
         });
         assert_eq!(table.visible_len(), 1);
         assert_eq!(names(&table), ["proxy"]);
@@ -815,12 +1013,108 @@ mod tests {
         table.set_filter(Filter {
             text: "db".into(),
             hide_stopped: false,
+            state: None,
         });
         assert_eq!(table.cursor(), 0);
         assert_eq!(
             table.selected().map(|r| r.name.to_string()).as_deref(),
             Some("db")
         );
+    }
+
+    #[test]
+    fn compose_project_groups_and_sorts_within_group() {
+        let mut table = ContainerTable::default();
+        let mut web = row("1", "web", Some(1.0));
+        web.project = Some(Arc::from("shop"));
+        let mut api = row("2", "api", Some(9.0));
+        api.project = Some(Arc::from("shop"));
+        let mut db = row("3", "db", Some(5.0));
+        db.project = Some(Arc::from("data"));
+        let solo = row("4", "solo", Some(7.0));
+        table.reconcile(vec![web, api, db, solo]);
+        // Groups in name order (data < shop), unprojected last; within
+        // shop the CPU-descending sort puts api (9.0) before web (1.0).
+        assert_eq!(names(&table), ["db", "api", "web", "solo"]);
+        assert!(matches!(
+            table.display()[0],
+            TableLine::Group(ref project, 1, false) if &**project == "data"
+        ));
+        assert!(matches!(
+            table.display()[2],
+            TableLine::Group(ref project, 2, false) if &**project == "shop"
+        ));
+    }
+
+    #[test]
+    fn collapse_hides_group_members() {
+        let mut table = ContainerTable::default();
+        let mut web = row("1", "web", Some(1.0));
+        web.project = Some(Arc::from("shop"));
+        let mut api = row("2", "api", Some(9.0));
+        api.project = Some(Arc::from("shop"));
+        let solo = row("3", "solo", Some(5.0));
+        table.reconcile(vec![web, api, solo]);
+        table.select_first();
+        assert_eq!(
+            table.toggle_group_collapse().map(|(p, c)| (p.to_string(), c)),
+            Some(("shop".to_string(), true))
+        );
+        assert_eq!(names(&table), ["solo"], "members hidden, header remains");
+        assert!(matches!(table.display()[0], TableLine::Group(_, 2, true)));
+        // Selection is now the unprojected row; toggling again expands the
+        // (only) collapsed group so it stays keyboard-reachable.
+        assert_eq!(
+            table.toggle_group_collapse().map(|(p, c)| (p.to_string(), c)),
+            Some(("shop".to_string(), false))
+        );
+        assert_eq!(names(&table), ["api", "web", "solo"]);
+    }
+
+    #[test]
+    fn group_navigation_jumps_between_projects() {
+        let mut table = ContainerTable::default();
+        let mut web = row("1", "web", Some(1.0));
+        web.project = Some(Arc::from("shop"));
+        let mut api = row("2", "api", Some(9.0));
+        api.project = Some(Arc::from("shop"));
+        let mut db = row("3", "db", Some(5.0));
+        db.project = Some(Arc::from("data"));
+        let solo = row("4", "solo", Some(7.0));
+        table.reconcile(vec![web, api, db, solo]);
+        assert_eq!(table.cursor(), 0);
+        table.select_next_group();
+        assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("api"));
+        table.select_next_group();
+        assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("solo"));
+        table.select_next_group();
+        assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("solo"), "clamped at end");
+        table.select_prev_group();
+        assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("api"));
+        table.select_prev_group();
+        assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("db"));
+        table.select_prev_group();
+        assert_eq!(table.selected().map(|r| r.name.as_ref()), Some("db"), "clamped at start");
+    }
+
+    #[test]
+    fn filter_state_criterion_restricts_rows() {
+        let mut table = ContainerTable::default();
+        let mut exited = row("1", "old", Some(1.0));
+        exited.state = ContainerState::Exited;
+        table.reconcile(vec![exited, row("2", "web", Some(2.0))]);
+        table.set_filter(Filter {
+            text: String::new(),
+            hide_stopped: false,
+            state: Some(ContainerState::Running),
+        });
+        assert_eq!(names(&table), ["web"]);
+        table.set_filter(Filter {
+            text: String::new(),
+            hide_stopped: false,
+            state: Some(ContainerState::Exited),
+        });
+        assert_eq!(names(&table), ["old"]);
     }
 
     #[test]
@@ -885,6 +1179,12 @@ mod tests {
             alt_screen: true,
             refresh_ms: 1_000,
         docker_host: None,
+        mouse: false,
+        history_samples: 60,
+        log_tail: 200,
+        log_limits: crate::logs::LogLimits::default(),
+        diag: crate::config::DiagConfig::default(),
+        record: crate::config::RecordConfig::default(),
         });
         for i in 0..(NOTICE_CAP * 3) {
             state.notify(format!("n{i}"), Severity::Info);
@@ -896,14 +1196,14 @@ mod tests {
     #[test]
     fn log_store_is_capped() {
         let mut logs = LogStore::new();
-        for i in 0..(LOG_CAP * 2) {
-            logs.push(LogLine {
-                t_ms: i as u64,
-                container: ContainerId::new("1"),
-                severity: Severity::Info,
-                text: Arc::from("line"),
-            });
+        for i in 0..(crate::logs::DEFAULT_MAX_LINES * 2) {
+            logs.push_line(LogLine::new(
+                i as u64,
+                ContainerId::new("1"),
+                crate::engine::LogStreamKind::Stdout,
+                Arc::from("line"),
+            ));
         }
-        assert_eq!(logs.len(), LOG_CAP);
+        assert_eq!(logs.len(), crate::logs::DEFAULT_MAX_LINES);
     }
 }

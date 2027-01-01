@@ -3,7 +3,7 @@ Your containers. Your terminal. Complete visibility.
 
 ## Quick start
 
-DockPulse is a Rust 2024 terminal monitor. As of Phase 03, `monitor` shows
+DockPulse is a Rust 2024 terminal monitor. As of Phase 04, `monitor` shows
 real host metrics (CPU, memory, swap, disks, network) sampled in the
 background via `sysinfo`, plus live Docker containers (state, health, CPU,
 memory, network and block-I/O rates, lifecycle events) collected read-only
@@ -12,6 +12,16 @@ then `$DOCKER_HOST`, then the platform socket (`/var/run/docker.sock` or the
 Windows named pipe); connection state, backoff and stale data are shown in
 the UI. Sampling interval defaults to 1 s and can be set with `--refresh-ms`
 (minimum 250).
+
+Pressing `l` opens the logs panel: one bounded, sanitized stream for the
+focused container (stdout/stderr distinguished by glyph, substring search
+with `n`/`N`, freeze with `Space`, wrap with `w`, timestamps with `T`, pin
+with `p`). Switching containers cancels the old stream — generation-tagged
+batches can never interleave. The containers table groups rows by Compose
+project (`[`/`]` jump between groups, `z` collapses), and `f` opens a filter
+menu (hide-stopped + lifecycle state; Esc always clears the filter before
+quitting). `--mouse` optionally enables click-to-select and wheel scrolling.
+See [Configuration](#configuration) for the config file system.
 
 Prerequisites: stable Rust 1.85 or newer (the first stable release with Rust 2024
 support), plus Cargo and rustfmt/clippy for the checks below.
@@ -35,6 +45,42 @@ Run the deterministic, offline demo:
 ```
 
 On Windows, the corresponding executable is `target\release\dockpulse.exe`.
+
+## Configuration
+
+Settings resolve once at startup, highest precedence first: command-line
+flags, `DOCKPULSE_*` environment variables, `./dockpulse.toml` (project),
+the user config (`$XDG_CONFIG_HOME/dockpulse/config.toml`, or
+`%APPDATA%\dockpulse\config.toml` on Windows), then built-in defaults.
+
+Example `dockpulse.toml`:
+
+```toml
+refresh_ms = 1000          # sampling interval, clamped to 250..=60000
+history_samples = 60       # sparkline history, clamped to 10..=600
+theme = "auto"             # auto | dark | light | none
+ascii = false
+alt_screen = true
+mouse = false
+# host = "unix:///var/run/docker.sock"
+log_tail = 200             # lines fetched per stream, clamped to 0..=10000
+
+[logs]                     # retention caps (defaults shown)
+max_lines = 500
+max_bytes = 524288
+max_line_bytes = 4096
+```
+
+Environment variables: `DOCKPULSE_HOST`, `DOCKPULSE_REFRESH` (ms),
+`DOCKPULSE_THEME`, `DOCKPULSE_LOG` (recording opt-in for a later phase).
+`NO_COLOR` and `TERM=dumb` force the no-color theme. Flags include
+`--config <path>` (required to exist), `--log-tail`, and `--mouse`.
+
+Error contract: unknown keys in any file are a startup error naming the
+key; files are capped at 1 MiB; a missing discovered file is fine, but a
+malformed or unreadable one is not. Out-of-range values are clamped with a
+warning printed to stderr. Invalid environment values exit with code 2
+naming the variable — values are never printed.
 Both interactive modes require stdin and stdout to be a terminal. Press `q`,
 `Esc`, or `Ctrl+C` to quit. Help and version do not require a terminal and can
 be redirected:
@@ -65,15 +111,16 @@ lifecycle decisions.
 
 ## Current scope
 
-Phases 00–02: terminal lifecycle, the interactive dashboard with the offline
-demo, and real host resource monitoring. Unsupported metrics render as `-`,
-never as fabricated zeros. Container/engine monitoring, logs, diagnostics,
+Phases 00–04: terminal lifecycle, the interactive dashboard with the offline
+demo, real host resource monitoring, read-only Docker engine monitoring,
+secure bounded container logs, and the TOML+env configuration system.
+Unsupported metrics render as `-`, never as fabricated zeros. Diagnostics
 and recording belong to later phases. No workload mutations are performed.
 
 ## Documentation
 
 The architecture and phase-by-phase implementation plan are complete; phases
-00–02 are implemented (see `PROGRESS.md` for what is verified per platform).
+00–04 are implemented (see `PROGRESS.md` for what is verified per platform).
 
 | Start here | Contents |
 |------------|----------|

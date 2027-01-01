@@ -10,15 +10,13 @@ use crate::{
 /// Maximum characters kept from one externally sourced string.
 pub const MAX_CHARS: usize = 256;
 
-/// Replaces control characters and bidi overrides with `?` and truncates.
+/// Strips escape sequences and unsafe controls (the shared terminal-safety
+/// core in `logs::sanitize`), then truncates to `MAX_CHARS`. Bidi control
+/// characters become `?` inside the core parser.
 pub fn sanitize_text(input: &str) -> String {
-    input
+    crate::logs::sanitize::sanitize(input)
         .chars()
         .take(MAX_CHARS)
-        .map(|c| {
-            let bidi = matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
-            if c.is_control() || bidi { '?' } else { c }
-        })
         .collect()
 }
 
@@ -26,13 +24,14 @@ pub fn sanitize_row(row: &ContainerRow) -> ContainerRow {
     let mut clean = row.clone();
     clean.name = sanitize_text(&row.name).into();
     clean.image = sanitize_text(&row.image).into();
+    clean.project = row.project.as_ref().map(|p| sanitize_text(p).into());
     clean.status = sanitize_text(&row.status).into();
     clean
 }
 
 pub fn sanitize_line(line: &LogLine) -> LogLine {
     let mut clean = line.clone();
-    clean.text = sanitize_text(&line.text).into();
+    clean.text = crate::logs::sanitize::sanitize(&line.text).into_owned().into();
     clean
 }
 
@@ -67,8 +66,7 @@ mod tests {
     fn escape_sequences_are_neutralised() {
         let clean = sanitize_text("ok\x1b[2J\x1b]0;title\x07end");
         assert!(!clean.chars().any(char::is_control), "{clean:?}");
-        assert!(clean.starts_with("ok"));
-        assert!(clean.ends_with("end"));
+        assert_eq!(clean, "okend", "sequences are stripped, text survives");
     }
 
     #[test]

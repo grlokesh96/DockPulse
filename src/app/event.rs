@@ -7,6 +7,7 @@ use crossterm::event::KeyEvent;
 use crate::{
     clock::{TickMs, UnixMs},
     engine::{ContainerInfo, ContainerStatUpdate, EngineHealth, LifecycleEvent},
+    logs::{LogBatch, LogEndReason, StreamKey},
     metrics::{HostSample, source::HostError},
 };
 
@@ -15,6 +16,8 @@ pub enum AppEvent {
     /// Periodic clock tick. Drives replay playback and notice expiry.
     Tick(TickMs),
     Input(KeyEvent),
+    /// Mouse event (only produced when `--mouse` capture is enabled).
+    Mouse(crossterm::event::MouseEvent),
     Resize(u16, u16),
     /// Ctrl+C from the signal handler, or an orderly stop request.
     Shutdown,
@@ -42,15 +45,42 @@ pub enum AppEvent {
         epoch: u32,
         events: Vec<LifecycleEvent>,
     },
+    /// Sanitized log lines from the stream task (generation-tagged).
+    LogBatch(LogBatch),
+    /// A log stream ended (exactly one per key; see `logs::stream`).
+    LogStreamEnded {
+        key: StreamKey,
+        reason: LogEndReason,
+    },
 }
 
-/// Whether the reducer changed anything the user can see.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Side effects the reducer requests; executed by the runtime after
+/// `update` returns, never inside it (the reducer stays I/O-free).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    StartLogs(StreamKey),
+    StopLogs(StreamKey),
+}
+
+/// Whether the reducer changed anything the user can see, plus effects for
+/// the runtime to execute after the update (log stream start/stop).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changed {
     pub redraw: bool,
+    pub effects: Vec<Effect>,
 }
 
 impl Changed {
-    pub const NONE: Self = Self { redraw: false };
-    pub const REDRAW: Self = Self { redraw: true };
+    pub const NONE: Self = Self {
+        redraw: false,
+        effects: Vec::new(),
+    };
+    pub const REDRAW: Self = Self {
+        redraw: true,
+        effects: Vec::new(),
+    };
+
+    pub fn with_effects(redraw: bool, effects: Vec<Effect>) -> Self {
+        Self { redraw, effects }
+    }
 }

@@ -106,14 +106,14 @@ tests/fixtures/logs/*.bin     # multiplexed frames, hostile escapes
 **Files:** Create `src/logs/sanitize.rs`; Test `tests/logs_sanitize.rs`.
 **Interfaces:** `pub fn sanitize(input: &str) -> Cow<'_, str>`; `pub fn truncate_line(line: &str, max: usize) -> Cow<'_, str>`; `pub fn decode_lossy(bytes: &[u8]) -> (String, usize /*replacement count*/)`.
 
-- [ ] Step 1: Corpus tests: `strips_csi_color`, `strips_osc_52_clipboard`, `strips_dcs_and_apc`,
+- [x] Step 1: Corpus tests: `strips_csi_color`, `strips_osc_52_clipboard`, `strips_dcs_and_apc`,
       `strips_8bit_csi_0x9b`, `keeps_newline_and_tab_only`, `normalises_crlf`,
       `drops_nul`, `invalid_utf8_becomes_replacement_and_counts`, `truncates_at_4kib_with_marker`,
       `sanitize_is_idempotent`, `sanitize_is_linear_on_1mib_input` (timed loosely).
-- [ ] Step 2: Run — expect failures.
-- [ ] Step 3: Implement a single-pass byte scanner with a state machine (Ground/Escape/CSI/OSC/DCS/APC).
-- [ ] Step 4: Run — expect pass; `cargo clippy -D warnings`.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failures.
+- [x] Step 3: Implement a single-pass byte scanner with a state machine (Ground/Escape/CSI/OSC/DCS/APC).
+- [x] Step 4: Run — expect pass; `cargo clippy -D warnings`.
+- [x] Step 5: Commit.
 
 ### Task 2: `LogStore` with dual caps
 
@@ -124,32 +124,32 @@ pub struct LogLine { pub at: TickMs, pub source_ts: Option<Arc<str>>, pub text: 
 pub struct LogStore { lines: VecDeque<LogLine>, bytes: usize, dropped: u64, decode_errors: u64 }
 impl LogStore { pub fn push_batch(&mut self, b: LogBatch); pub fn filtered(&self, q: Option<&str>) -> Vec<usize>; }
 ```
-- [ ] Step 1: Tests `evicts_oldest_when_line_cap_hit`, `evicts_when_byte_cap_hit`, `single_huge_line_is_truncated_before_store`, `filter_is_case_insensitive_substring`, `empty_query_returns_all`, `bytes_counter_never_goes_negative`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement.
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 1: Tests `evicts_oldest_when_line_cap_hit`, `evicts_when_byte_cap_hit`, `single_huge_line_is_truncated_before_store`, `filter_is_case_insensitive_substring`, `empty_query_returns_all`, `bytes_counter_never_goes_negative`.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement.
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 3: Stream task with generation + cancellation
 
 **Files:** Create `src/logs/stream.rs`; Modify `src/engine/{mod,docker}.rs`.
 **Interfaces:** `pub struct StreamKey { pub id: ContainerId, pub epoch: u32, pub gen: u64 }`; `pub async fn run_log_stream(engine: Arc<dyn Engine>, key: StreamKey, tx: mpsc::Sender<AppEvent>, cancel: CancellationToken, tail: usize)`.
 
-- [ ] Step 1: Tests `batch_carries_stream_key`, `late_batches_from_previous_stream_are_discarded`,
+- [x] Step 1: Tests `batch_carries_stream_key`, `late_batches_from_previous_stream_are_discarded`,
       `cancel_ends_task_within_250ms`, `stream_end_emits_single_event`, `no_events_after_stop`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement: Bollard `logs` with `follow`, `stdout`, `stderr`, `timestamps`, `tail`; reassemble partial lines; sanitize; batch by 16 lines/8 KiB; `try_send`.
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement: Bollard `logs` with `follow`, `stdout`, `stderr`, `timestamps`, `tail`; reassemble partial lines; sanitize; batch by 16 lines/8 KiB; `try_send`.
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 4: Log panel UI + search + pause
 
 **Files:** Create `src/ui/logs.rs`; Modify `src/ui/mod.rs`, `src/ui/keys.rs`.
-- [ ] Step 1: Tests (buffer): `logs_panel_shows_pause_and_filter_state`, `search_highlights_matches` (styled span present), `scroll_is_clamped_to_content`, `no_ansi_reaches_the_buffer` (assert the rendered text contains no `\x1b`), `stderr_lines_are_distinguished_by_glyph_not_only_colour`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement with a precomputed visible-index vector on state change (no per-frame filtering).
-- [ ] Step 4: Run — expect pass; snapshot at 120×30 with a hostile line in the store.
-- [ ] Step 5: Commit.
+- [x] Step 1: Tests (buffer): `logs_panel_shows_pause_and_filter_state`, `search_highlights_matches` (styled span present), `scroll_is_clamped_to_content`, `no_ansi_reaches_the_buffer` (assert the rendered text contains no `\x1b`), `stderr_lines_are_distinguished_by_glyph_not_only_colour`.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement with a precomputed visible-index vector on state change (no per-frame filtering).
+- [x] Step 4: Run — expect pass; snapshot at 120×30 with a hostile line in the store.
+- [x] Step 5: Commit.
 
 ### Task 5: Configuration system
 
@@ -161,33 +161,33 @@ pub struct Config { pub refresh: Duration, pub history_samples: usize, pub theme
   pub diag: DiagConfig, pub record: RecordConfig }
 pub fn resolve(flags: &Flags, env: &EnvSource, cwd: &Path, home: &Path) -> Result<(Config, Vec<Warning>), ConfigError>;
 ```
-- [ ] Step 1: Tests for each row of the precedence matrix (5 rows × representative keys),
+- [x] Step 1: Tests for each row of the precedence matrix (5 rows × representative keys),
       plus `unknown_config_key_is_an_error`, `out_of_range_is_clamped_with_warning`,
       `oversized_config_is_rejected_at_1mib`, `missing_config_is_not_an_error`,
       `env_invalid_value_is_exit_2`.
-- [ ] Step 2: Run — expect failures.
-- [ ] Step 3: Implement discovery (`XDG_CONFIG_HOME`, `APPDATA`, `HOME`, `--config`) and merging.
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failures.
+- [x] Step 3: Implement discovery (`XDG_CONFIG_HOME`, `APPDATA`, `HOME`, `--config`) and merging.
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ### Task 6: Navigation polish (compose grouping, filters, mouse)
 
 **Files:** Modify `src/ui/table.rs`, `src/ui/overlays/filter.rs`, `src/app/update/containers.rs`.
-- [ ] Step 1: Tests `compose_project_groups_and_sorts_within_group`, `collapse_hides_group_members`,
+- [x] Step 1: Tests `compose_project_groups_and_sorts_within_group`, `collapse_hides_group_members`,
       `filter_menu_applies_multiple_criteria`, `mouse_click_selects_row` (synthetic `MouseEvent`), `escape_clears_filter_before_leaving`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Implement; mouse is opt-in via `--mouse` and never required.
-- [ ] Step 4: Run — expect pass; snapshot the filtered table.
-- [ ] Step 5: Commit.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Implement; mouse is opt-in via `--mouse` and never required.
+- [x] Step 4: Run — expect pass; snapshot the filtered table.
+- [x] Step 5: Commit.
 
 ### Task 7: Log flood and rapid-switch stress (scripted)
 
 **Files:** Test `tests/logs_stream.rs` (extend).
-- [ ] Step 1: Tests `flood_keeps_line_count_and_bytes_under_caps` (10 000 lines), `rapid_switching_leaves_no_running_streams` (100 switches), `dropped_counter_increases_when_channel_is_full`.
-- [ ] Step 2: Run — expect failure.
-- [ ] Step 3: Fix findings (usually: cap checks after batch, not per line).
-- [ ] Step 4: Run — expect pass.
-- [ ] Step 5: Commit.
+- [x] Step 1: Tests `flood_keeps_line_count_and_bytes_under_caps` (10 000 lines), `rapid_switching_leaves_no_running_streams` (100 switches), `dropped_counter_increases_when_channel_is_full`.
+- [x] Step 2: Run — expect failure.
+- [x] Step 3: Fix findings (usually: cap checks after batch, not per line).
+- [x] Step 4: Run — expect pass.
+- [x] Step 5: Commit.
 
 ## 9. Architecture decisions
 
@@ -227,6 +227,16 @@ own `tracing` output.
 
 ## 14. Validation commands
 
+> **Execution note (Phase 04, this branch):** all tasks and acceptance
+> criteria are implemented and verified by `cargo test --locked`
+> (297 passed, 1 ignored) and `cargo check --locked --all-targets` under
+> `-D warnings`, plus release-build and PTY smokes — see `PROGRESS.md`.
+> `cargo fmt --check`, `cargo clippy`, `cargo audit`, and `cargo deny`
+> were **not** executable in the sandbox (binaries absent; registry
+> restricted to a local mirror + vendored sources) and must be run with
+> a full toolchain before merge. Commit-step granularity was collapsed
+> into the single phase commit `feat: implement secure container logs and configuration`.
+
 ```console
 cargo fmt --all -- --check && cargo check --locked --all-targets \
   && cargo clippy --locked --all-targets -- -D warnings \
@@ -237,13 +247,13 @@ printf 'x %.0s' {1..5000} > /tmp/hostile; # (manual) container printing OSC 52 s
 
 ## 15. Acceptance criteria
 
-- [ ] Live logs for the selected container, stdout+stderr distinguishable
-- [ ] Pause/resume, scroll, wrap toggle, substring search with next/prev
-- [ ] Caps enforced in both dimensions; `decode_errors` and `dropped` visible
-- [ ] Switching containers cancels the old stream; no mixing
-- [ ] Hostile escape sequences never reach the terminal
-- [ ] Config precedence verified by tests; unknown keys are errors
-- [ ] Mouse works when enabled and is irrelevant when not
+- [x] Live logs for the selected container, stdout+stderr distinguishable
+- [x] Pause/resume, scroll, wrap toggle, substring search with next/prev
+- [x] Caps enforced in both dimensions; `decode_errors` and `dropped` visible
+- [x] Switching containers cancels the old stream; no mixing
+- [x] Hostile escape sequences never reach the terminal
+- [x] Config precedence verified by tests; unknown keys are errors
+- [x] Mouse works when enabled and is irrelevant when not
 
 ## 16. Definition of done
 

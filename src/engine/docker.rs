@@ -7,8 +7,9 @@
 use std::{io::ErrorKind, sync::Arc, time::Duration};
 
 use bollard::{
+    container::LogOutput,
     errors::Error as BollardError,
-    query_parameters::{EventsOptions, ListContainersOptions, StatsOptions},
+    query_parameters::{EventsOptions, ListContainersOptions, LogsOptions, StatsOptions},
     ClientVersion, Docker,
 };
 use futures_util::StreamExt;
@@ -17,7 +18,7 @@ use crate::app::state::ContainerId;
 
 use super::{
     dto, endpoint::Endpoint, ContainerInfo, ContainerStatsRaw, Engine, EngineError,
-    EngineFuture, EngineInfo, LifecycleEvent,
+    EngineFuture, EngineInfo, LifecycleEvent, LogFeedChunk, LogStream, LogStreamKind,
 };
 
 /// Seconds handed to Bollard for both connect and per-request timeouts. The
@@ -203,6 +204,37 @@ impl Engine for DockerEngine {
             }
             Ok(out)
         })
+    }
+
+    fn logs_stream<'a>(&'a self, id: &'a ContainerId, tail: usize) -> LogStream<'a> {
+        let options = LogsOptions {
+            follow: true,
+            stdout: true,
+            stderr: true,
+            timestamps: true,
+            tail: tail.to_string(),
+            ..LogsOptions::default()
+        };
+        let stream = self.docker.logs(&id.0, Some(options));
+        Box::pin(stream.filter_map(|item| async move {
+            match item {
+                Ok(LogOutput::StdOut { message }) => Some(Ok(LogFeedChunk {
+                    kind: LogStreamKind::Stdout,
+                    bytes: message.to_vec(),
+                })),
+                Ok(LogOutput::StdErr { message }) => Some(Ok(LogFeedChunk {
+                    kind: LogStreamKind::Stderr,
+                    bytes: message.to_vec(),
+                })),
+                // TTY containers arrive undemultiplexed; treat as stdout.
+                Ok(LogOutput::Console { message }) => Some(Ok(LogFeedChunk {
+                    kind: LogStreamKind::Stdout,
+                    bytes: message.to_vec(),
+                })),
+                Ok(LogOutput::StdIn { .. }) => None,
+                Err(error) => Some(Err(map_error(error))),
+            }
+        }))
     }
 }
 

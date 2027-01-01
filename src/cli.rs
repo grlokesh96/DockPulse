@@ -1,6 +1,12 @@
+use std::path::{Path, PathBuf};
+
 use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::ui::theme::ThemeKind;
+use crate::{
+    config::{merge::FlagOverrides, ConfigError, DiagConfig, RecordConfig, ThemeChoice, Warning},
+    logs::LogLimits,
+    ui::theme::ThemeKind,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
@@ -45,8 +51,8 @@ pub struct Cli {
     command: Option<Commands>,
 
     /// Colour theme. `auto` uses dark unless the terminal advertises a light background.
-    #[arg(long, global = true, value_enum, default_value_t = ThemeArg::Auto)]
-    pub theme: ThemeArg,
+    #[arg(long, global = true, value_enum)]
+    pub theme: Option<ThemeArg>,
 
     /// Use ASCII glyphs and borders. Also automatic when the locale is not UTF-8.
     #[arg(long, global = true)]
@@ -56,7 +62,8 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_alt_screen: bool,
 
-    /// Accepted for forward compatibility; no effect until mouse support lands.
+    /// Enable mouse input: click a container row to select it, wheel to
+    /// move/scroll. Keyboard remains primary; mouse is never required.
     #[arg(long, global = true)]
     pub mouse: bool,
 
@@ -65,13 +72,21 @@ pub struct Cli {
     pub plain: bool,
 
     /// Host sampling interval in milliseconds (monitor mode; minimum 250).
-    #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(250..=60_000), default_value_t = 1_000)]
-    pub refresh_ms: u64,
+    #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(250..=60_000))]
+    pub refresh_ms: Option<u64>,
 
     /// Container engine endpoint, e.g. unix:///run/user/1000/docker.sock or tcp://127.0.0.1:2375.
     /// Defaults to $DOCKER_HOST, then the platform socket.
     #[arg(long, global = true)]
     pub docker_host: Option<String>,
+
+    /// Configuration file to load instead of discovery (must exist).
+    #[arg(long, global = true)]
+    pub config: Option<String>,
+
+    /// Backlog lines requested when a container log stream starts (0 = live only).
+    #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(0..=10_000))]
+    pub log_tail: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Subcommand)]
@@ -94,6 +109,12 @@ pub struct Settings {
     pub refresh_ms: u64,
     /// Explicit engine endpoint; `None` falls back to $DOCKER_HOST/platform.
     pub docker_host: Option<String>,
+    pub mouse: bool,
+    pub history_samples: usize,
+    pub log_tail: usize,
+    pub log_limits: LogLimits,
+    pub diag: DiagConfig,
+    pub record: RecordConfig,
 }
 
 pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -106,14 +127,79 @@ impl Cli {
         }
     }
 
+    /// Builds flag overrides for the config resolver. Only explicitly-set
+    /// flags produce `Some`, so precedence against env/file layers is exact.
+    pub fn flag_overrides(&self) -> FlagOverrides {
+        FlagOverrides {
+            config_path: self.config.as_ref().map(PathBuf::from),
+            theme: self.theme.map(|arg| match arg {
+                ThemeArg::Auto => ThemeChoice::Auto,
+                ThemeArg::Dark => ThemeChoice::Dark,
+                ThemeArg::Light => ThemeChoice::Light,
+                ThemeArg::NoColor => ThemeChoice::NoColor,
+            }),
+            refresh_ms: self.refresh_ms,
+            ascii: self.ascii.then_some(true),
+            alt_screen: self.no_alt_screen.then_some(false),
+            mouse: self.mouse.then_some(true),
+            host: self.docker_host.clone(),
+            log_tail: self.log_tail.map(|v| v as usize),
+        }
+    }
+
+    /// Full resolution: flags > env > project file > user file > defaults.
+    /// Warnings (clamped values) are returned for startup display.
+    pub fn resolved(
+        &self,
+        env: EnvLookup<'_>,
+        cwd: &Path,
+        home: Option<&Path>,
+    ) -> Result<(Settings, Vec<Warning>), ConfigError> {
+        let (config, warnings) = crate::config::merge::resolve(
+            &self.flag_overrides(),
+            env,
+            cwd,
+            home,
+        )?;
+        Ok((
+            Settings {
+                mode: self.mode(),
+                theme: config.theme,
+                ascii: config.ascii,
+                alt_screen: config.alt_screen,
+                refresh_ms: config.refresh_ms,
+                docker_host: config.host,
+                mouse: config.mouse,
+                history_samples: config.history_samples,
+                log_tail: config.log_tail,
+                log_limits: config.log_limits,
+                diag: config.diag,
+                record: config.record,
+            },
+            warnings,
+        ))
+    }
+
+    /// Compatibility wrapper (tests): resolves against `.` with no home
+    /// base, falling back to built-in defaults on any config error — the
+    /// production path in `main` uses `resolved` and surfaces errors.
     pub fn settings(&self, env: EnvLookup<'_>) -> Settings {
-        Settings {
-            mode: self.mode(),
-            theme: resolve_theme(self.theme, env),
-            ascii: self.ascii || !locale_is_utf8(env),
-            alt_screen: !self.no_alt_screen,
-            refresh_ms: self.refresh_ms.max(250),
-            docker_host: self.docker_host.clone(),
+        match self.resolved(env, Path::new("."), None) {
+            Ok((settings, _)) => settings,
+            Err(_) => Settings {
+                mode: self.mode(),
+                theme: resolve_theme(self.theme.unwrap_or_default(), env),
+                ascii: self.ascii || !locale_is_utf8(env),
+                alt_screen: !self.no_alt_screen,
+                refresh_ms: self.refresh_ms.unwrap_or(1_000).max(250),
+                docker_host: self.docker_host.clone(),
+                mouse: self.mouse,
+                history_samples: 60,
+                log_tail: 200,
+                log_limits: LogLimits::default(),
+                diag: DiagConfig::default(),
+                record: RecordConfig::default(),
+            },
         }
     }
 }
@@ -213,7 +299,7 @@ mod tests {
             "--plain",
         ])
         .expect("flags should parse");
-        assert_eq!(cli.theme, ThemeArg::Light);
+        assert_eq!(cli.theme, Some(ThemeArg::Light));
         assert!(cli.ascii && cli.no_alt_screen && cli.mouse && cli.plain);
     }
 

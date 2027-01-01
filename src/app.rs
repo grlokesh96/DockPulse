@@ -32,6 +32,7 @@ use crate::{
     collect::{ENGINE_QUEUE, run_engine_collector, CollectorConfig},
     engine::endpoint,
     error::AppError,
+    logs::{LOG_QUEUE, LogStreamManager},
     metrics::{
         collector::{HOST_QUEUE, run_host_collector},
         host::SysinfoSource,
@@ -39,7 +40,7 @@ use crate::{
     terminal::{CrosstermTerminal, TerminalGuard},
     ui,
 };
-use event::AppEvent;
+use event::{AppEvent, Effect};
 use shutdown::Interrupt;
 use state::AppState;
 
@@ -71,7 +72,8 @@ pub fn run(settings: Settings) -> Result<(), AppError> {
 
 fn run_inner(settings: Settings) -> Result<(), AppError> {
     let interrupt = Interrupt::new()?;
-    let mut guard = TerminalGuard::with_options(CrosstermTerminal, settings.alt_screen)
+    let mut guard =
+        TerminalGuard::with_options(CrosstermTerminal, settings.alt_screen, settings.mouse)
         .map_err(|error| error.context("could not initialise terminal"))?;
 
     // Catch UI panics while the guard is still alive so cleanup errors are not lost.
@@ -95,6 +97,7 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
     let mode = settings.mode;
     let docker_host = settings.docker_host.clone();
     let refresh_ms = settings.refresh_ms;
+    let mouse = settings.mouse;
     let mut state = AppState::new(settings);
     update::rebuild_from_replay_if_demo(&mut state);
 
@@ -105,7 +108,7 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
 
     let (tx, mut rx) = mpsc::channel(INPUT_QUEUE);
     let stop_input = Arc::new(AtomicBool::new(false));
-    let _input = spawn_input_thread(tx.clone(), Arc::clone(&stop_input));
+    let _input = spawn_input_thread(tx.clone(), Arc::clone(&stop_input), mouse);
     drop(tx);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -120,6 +123,15 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
     let (engine_tx, engine_rx) = mpsc::channel(ENGINE_QUEUE);
     let mut engine_tx = Some(engine_tx);
     let cancel = Arc::new(AtomicBool::new(false));
+    // Log streaming runs on its own bounded channel into the same reducer.
+    // Demo mode gets a disabled manager; monitor mode connects lazily on
+    // the first StartLogs effect (never contacts Docker at startup here).
+    let (log_tx, log_rx) = mpsc::channel(LOG_QUEUE);
+    let mut log_manager = if mode == Mode::Monitor {
+        LogStreamManager::with_endpoint(endpoint::resolve(docker_host.as_deref()))
+    } else {
+        LogStreamManager::disabled()
+    };
     let result = runtime.block_on(async {
         // Monitor mode collects real host metrics on a background task
         // (refreshes run in the blocking pool). Demo mode is scripted
@@ -190,7 +202,10 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
             &mut rx,
             host_rx,
             engine_rx,
-            &*clock,
+            log_rx,
+            log_tx,
+            &mut log_manager,
+            clock.clone(),
             &interrupt.flag(),
             |state| {
                 terminal
@@ -202,6 +217,7 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
         )
         .await;
 
+        log_manager.shutdown().await;
         cancel.store(true, Ordering::Relaxed);
         if let Some(collector) = collector {
             let _ = tokio::time::timeout(Duration::from_millis(250), collector).await;
@@ -229,7 +245,10 @@ pub async fn run_loop<D>(
     rx: &mut mpsc::Receiver<AppEvent>,
     mut host_rx: mpsc::Receiver<AppEvent>,
     mut engine_rx: mpsc::Receiver<AppEvent>,
-    clock: &dyn Clock,
+    mut log_rx: mpsc::Receiver<AppEvent>,
+    log_tx: mpsc::Sender<AppEvent>,
+    log_manager: &mut LogStreamManager,
+    clock: Arc<dyn Clock>,
     interrupt: &AtomicBool,
     mut draw: D,
 ) -> Result<(), AppError>
@@ -245,6 +264,10 @@ where
     // the dashboard stays up with stale/empty host values.
     let mut host_open = true;
     let mut engine_open = true;
+    let mut log_open = true;
+    // Reducer effects (log stream start/stop) collected from this
+    // iteration's events; applied to the log manager once per iteration.
+    let mut pending_effects: Vec<Effect> = Vec::new();
 
     loop {
         if state.quit {
@@ -258,23 +281,52 @@ where
                     state.quit = true;
                     continue;
                 };
-                dirty |= update::update(state, first).redraw;
+                apply_changed(state, first, &mut dirty, &mut pending_effects);
                 for _ in 1..DRAIN_LIMIT {
                     match rx.try_recv() {
-                        Ok(event) => dirty |= update::update(state, event).redraw,
+                        Ok(event) => apply_changed(state, event, &mut dirty, &mut pending_effects),
                         Err(_) => break,
+                    }
+                }
+            }
+            received = log_rx.recv(), if log_open => {
+                match received {
+                    Some(event) => {
+                        apply_changed(state, event, &mut dirty, &mut pending_effects);
+                        // Drain queued batches too, capped like the other
+                        // producers so a log flood cannot starve input.
+                        for _ in 1..DRAIN_LIMIT {
+                            match log_rx.try_recv() {
+                                Ok(event) => {
+                                    apply_changed(
+                                        state,
+                                        event,
+                                        &mut dirty,
+                                        &mut pending_effects,
+                                    );
+                                }
+                                Err(mpsc::error::TryRecvError::Empty) => break,
+                                Err(mpsc::error::TryRecvError::Disconnected) => {
+                                    log_open = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        log_open = false;
                     }
                 }
             }
             received = host_rx.recv(), if host_open => {
                 match received {
                     Some(event) => {
-                        dirty |= update::update(state, event).redraw;
+                        apply_changed(state, event, &mut dirty, &mut pending_effects);
                         // Drain queued samples too, but cap the batch so a
                         // collector burst cannot starve input or frames.
                         for _ in 1..DRAIN_LIMIT {
                             match host_rx.try_recv() {
-                                Ok(event) => dirty |= update::update(state, event).redraw,
+                                Ok(event) => apply_changed(state, event, &mut dirty, &mut pending_effects),
                                 Err(mpsc::error::TryRecvError::Empty) => break,
                                 Err(mpsc::error::TryRecvError::Disconnected) => {
                                     host_open = false;
@@ -291,10 +343,10 @@ where
             received = engine_rx.recv(), if engine_open => {
                 match received {
                     Some(event) => {
-                        dirty |= update::update(state, event).redraw;
+                        apply_changed(state, event, &mut dirty, &mut pending_effects);
                         for _ in 1..DRAIN_LIMIT {
                             match engine_rx.try_recv() {
-                                Ok(event) => dirty |= update::update(state, event).redraw,
+                                Ok(event) => apply_changed(state, event, &mut dirty, &mut pending_effects),
                                 Err(mpsc::error::TryRecvError::Empty) => break,
                                 Err(mpsc::error::TryRecvError::Disconnected) => {
                                     engine_open = false;
@@ -312,7 +364,12 @@ where
                 if interrupt.load(Ordering::Relaxed) {
                     update::update(state, AppEvent::Shutdown);
                 } else {
-                    dirty |= update::update(state, AppEvent::Tick(clock.now_tick())).redraw;
+                    apply_changed(
+                        state,
+                        AppEvent::Tick(clock.now_tick()),
+                        &mut dirty,
+                        &mut pending_effects,
+                    );
                 }
             }
             _ = frames.tick(), if dirty => {
@@ -320,10 +377,33 @@ where
                 dirty = false;
             }
         }
+        if !pending_effects.is_empty() && !state.quit {
+            let effects = std::mem::take(&mut pending_effects);
+            log_manager
+                .apply(&effects, &log_tx, state.log_tail, clock.clone())
+                .await;
+        }
     }
 }
 
-fn spawn_input_thread(tx: mpsc::Sender<AppEvent>, stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
+/// Routes one event through the reducer, marks the frame dirty when asked,
+/// and collects any effects for the log-stream manager.
+fn apply_changed(
+    state: &mut AppState,
+    event: AppEvent,
+    dirty: &mut bool,
+    effects: &mut Vec<Effect>,
+) {
+    let changed = update::update(state, event);
+    *dirty |= changed.redraw;
+    effects.extend(changed.effects);
+}
+
+fn spawn_input_thread(
+    tx: mpsc::Sender<AppEvent>,
+    stop: Arc<AtomicBool>,
+    mouse: bool,
+) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             match ct::poll(INPUT_POLL) {
@@ -338,6 +418,7 @@ fn spawn_input_thread(tx: mpsc::Sender<AppEvent>, stop: Arc<AtomicBool>) -> thre
             let mapped = match event {
                 Event::Key(key) => AppEvent::Input(key),
                 Event::Resize(width, height) => AppEvent::Resize(width, height),
+                Event::Mouse(mouse_event) if mouse => AppEvent::Mouse(mouse_event),
                 _ => continue,
             };
             if tx.blocking_send(mapped).is_err() {

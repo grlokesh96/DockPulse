@@ -263,6 +263,7 @@ fn row_from_info(info: &ContainerInfo, now_unix_ms: UnixMs) -> ContainerRow {
         id: info.id.clone(),
         name: info.name.clone(),
         image: info.image.clone(),
+        project: info.compose_project.as_deref().map(std::sync::Arc::from),
         state: info.state,
         health: info.health,
         cpu_pct: None,
@@ -316,6 +317,12 @@ mod tests {
             alt_screen: true,
             refresh_ms: 1_000,
             docker_host: None,
+            mouse: false,
+            history_samples: 60,
+            log_tail: 200,
+            log_limits: crate::logs::LogLimits::default(),
+            diag: crate::config::DiagConfig::default(),
+            record: crate::config::RecordConfig::default(),
         })
     }
 
