@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use crate::{
     cli::{Mode, Settings},
-    clock::TickMs,
+    clock::{TickMs, UnixMs},
+    engine::EngineHealth,
     metrics::{HostSample, history::HostHistory, history::Ring},
     replay::Player,
     ui::theme::ThemeKind,
@@ -65,7 +66,8 @@ pub enum Overlay {
     Help { scroll: u16 },
 }
 
-/// Where container data comes from. Monitor mode has no engine until Phase 03.
+/// Legacy source tag: demo rows are scripted; monitor rows arrive from the
+/// engine collector (live truth is `engine_health`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineStatus {
     NotConnected,
@@ -111,7 +113,7 @@ impl ContainerId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ContainerState {
     Running,
     Restarting,
@@ -119,6 +121,11 @@ pub enum ContainerState {
     Paused,
     Created,
     Dead,
+    Starting,
+    Stopping,
+    Removing,
+    #[default]
+    Unknown,
 }
 
 impl ContainerState {
@@ -130,11 +137,21 @@ impl ContainerState {
             Self::Paused => "paused",
             Self::Created => "created",
             Self::Dead => "dead",
+            Self::Starting => "starting",
+            Self::Stopping => "stopping",
+            Self::Removing => "removing",
+            Self::Unknown => "unknown",
         }
     }
 
     pub const fn is_stopped(self) -> bool {
         matches!(self, Self::Exited | Self::Created | Self::Dead)
+    }
+
+    /// States where a stats sample is meaningful (paused containers report
+    /// frozen counters; the collector does not poll them).
+    pub const fn wants_stats(self) -> bool {
+        matches!(self, Self::Running | Self::Restarting | Self::Starting)
     }
 }
 
@@ -144,6 +161,9 @@ pub enum Health {
     Starting,
     Healthy,
     Unhealthy,
+    /// No healthcheck evidence reported by the engine. Distinct from
+    /// `Unhealthy`: absence of signal is not a failing check.
+    Unavailable,
 }
 
 impl Health {
@@ -153,6 +173,7 @@ impl Health {
             Self::Starting => "starting",
             Self::Healthy => "healthy",
             Self::Unhealthy => "unhealthy",
+            Self::Unavailable => "unavailable",
         }
     }
 }
@@ -181,6 +202,30 @@ pub struct ContainerRow {
     pub exit_code: Option<i32>,
     pub oom_killed: bool,
     pub trend: Trend,
+    /// Engine status text (`Up 2 hours (healthy)`), sanitized before display.
+    pub status: Arc<str>,
+    /// Limit minus used; `None` when unlimited or unknown.
+    pub mem_available: Option<u64>,
+    pub created_at_ms: Option<UnixMs>,
+    pub started_at_ms: Option<UnixMs>,
+    pub finished_at_ms: Option<UnixMs>,
+    pub net_rx_bps: Option<f32>,
+    pub net_tx_bps: Option<f32>,
+    pub blk_read_bps: Option<f32>,
+    pub blk_write_bps: Option<f32>,
+    pub net_rx_bytes: Option<u64>,
+    pub net_tx_bytes: Option<u64>,
+    pub blk_read_bytes: Option<u64>,
+    pub blk_write_bytes: Option<u64>,
+    pub blk_read_ops: Option<u64>,
+    pub blk_write_ops: Option<u64>,
+    /// App-clock tick of the last accepted stats sample.
+    pub stats_at_ms: Option<TickMs>,
+    /// Connection epoch the last sample belongs to; older-epoch samples are
+    /// dropped by the reducer.
+    pub stats_epoch: u32,
+    /// Engine unreachable: last-known values, explicitly aged.
+    pub stale: bool,
 }
 
 impl ContainerRow {
@@ -244,13 +289,22 @@ impl SortKey {
         match self {
             Self::Cpu => row.cpu_pct.map(|v| SortValue::Float(f64::from(v))),
             Self::Mem => row.mem_used.map(|v| SortValue::Int(v as i128)),
-            // Network and block I/O are not collected until later phases.
-            Self::Net | Self::Blk => None,
+            Self::Net => sum_rates(row.net_rx_bps, row.net_tx_bps),
+            Self::Blk => sum_rates(row.blk_read_bps, row.blk_write_bps),
             Self::Name => Some(SortValue::Text(&row.name)),
             Self::Restarts => Some(SortValue::Int(i128::from(row.restarts))),
             Self::State => Some(SortValue::Int(row.state as i128)),
             Self::Uptime => row.uptime_ms.map(|v| SortValue::Int(i128::from(v))),
         }
+    }
+}
+
+fn sum_rates(a: Option<f32>, b: Option<f32>) -> Option<SortValue<'static>> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(SortValue::Float(f64::from(x) + f64::from(y))),
+        (Some(x), None) => Some(SortValue::Float(f64::from(x))),
+        (None, Some(y)) => Some(SortValue::Float(f64::from(y))),
+        (None, None) => None,
     }
 }
 
@@ -371,6 +425,46 @@ impl ContainerTable {
             self.rows.push(row);
         }
         self.rebuild(previous);
+    }
+
+    pub fn get(&self, id: &ContainerId) -> Option<&ContainerRow> {
+        self.index.get(id).map(|&i| &self.rows[i])
+    }
+
+    pub fn row_mut(&mut self, id: &ContainerId) -> Option<&mut ContainerRow> {
+        let idx = *self.index.get(id)?;
+        Some(&mut self.rows[idx])
+    }
+
+    /// Removes one row (e.g. a destroyed container learned from an event).
+    /// Returns false when the id is unknown.
+    pub fn remove(&mut self, id: &ContainerId) -> bool {
+        let Some(&idx) = self.index.get(id) else {
+            return false;
+        };
+        // Capture the selection BEFORE mutating: `visible` indexes into
+        // `rows`, so reading it after removal would use stale indices.
+        let keep = self.selected().map(|row| row.id.clone());
+        self.index.remove(id);
+        self.rows.remove(idx);
+        // Indices after `idx` shifted; rebuild the map. Cheap at the sizes
+        // a single engine produces, and keeps the invariant obvious.
+        self.index = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| (row.id.clone(), i))
+            .collect();
+        self.rebuild(keep);
+        true
+    }
+
+    /// Marks every row stale (engine unreachable): last-known values stay
+    /// visible, explicitly aged, instead of vanishing.
+    pub fn mark_all_stale(&mut self) {
+        for row in &mut self.rows {
+            row.stale = true;
+        }
     }
 
     pub fn select_next(&mut self) {
@@ -551,6 +645,15 @@ pub struct AppState {
     /// One-shot guards so a failure streak raises exactly one notice.
     pub host_error_notice_shown: bool,
     pub host_stale_notice_shown: bool,
+    /// Engine connection snapshot in monitor mode; `Disabled` in demo.
+    pub engine_health: EngineHealth,
+    /// App-clock tick of the last successful engine round-trip.
+    pub engine_last_ok: Option<TickMs>,
+    /// One-shot guards for engine failure/stale notices.
+    pub engine_error_notice_shown: bool,
+    pub engine_stale_notice_shown: bool,
+    /// Latest engine wall-clock stamp (Unix ms); drives uptime math.
+    pub engine_now_unix: UnixMs,
     pub notices: VecDeque<Notice>,
     pub replay: Option<Player>,
     pub now: TickMs,
@@ -559,9 +662,9 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Builds the state for a mode. Demo mode loads the scripted replay; monitor
-    /// mode has no engine until Phase 03 and shows an empty, honest view
-    /// alongside the real host metrics.
+    /// Builds the state for a mode. Demo mode loads the scripted replay;
+    /// monitor mode starts at `EngineHealth::connecting` and fills from the
+    /// engine collector's first poll.
     pub fn new(settings: Settings) -> Self {
         let (engine, replay) = match settings.mode {
             Mode::Monitor => (EngineStatus::NotConnected, None),
@@ -569,6 +672,10 @@ impl AppState {
                 EngineStatus::Scripted,
                 Some(Player::new(crate::demo::scenario())),
             ),
+        };
+        let engine_health = match settings.mode {
+            Mode::Monitor => EngineHealth::connecting(),
+            Mode::Demo => EngineHealth::disabled(),
         };
         Self {
             mode: settings.mode,
@@ -584,6 +691,11 @@ impl AppState {
             host_last_ok: None,
             host_error_notice_shown: false,
             host_stale_notice_shown: false,
+            engine_health,
+            engine_last_ok: None,
+            engine_error_notice_shown: false,
+            engine_stale_notice_shown: false,
+            engine_now_unix: 0,
             notices: VecDeque::with_capacity(NOTICE_CAP),
             replay,
             now: 0,
@@ -615,14 +727,32 @@ mod tests {
             image: Arc::from("img:1"),
             state: ContainerState::Running,
             health: Health::None,
+            status: Arc::from(""),
             cpu_pct: cpu,
             mem_used: None,
             mem_limit: None,
+            mem_available: None,
             restarts: 0,
             uptime_ms: Some(1_000),
             exit_code: None,
             oom_killed: false,
             trend: Trend::Flat,
+            created_at_ms: None,
+            started_at_ms: None,
+            finished_at_ms: None,
+            net_rx_bps: None,
+            net_tx_bps: None,
+            blk_read_bps: None,
+            blk_write_bps: None,
+            net_rx_bytes: None,
+            net_tx_bytes: None,
+            blk_read_bytes: None,
+            blk_write_bytes: None,
+            blk_read_ops: None,
+            blk_write_ops: None,
+            stats_at_ms: None,
+            stats_epoch: 0,
+            stale: false,
         }
     }
 
@@ -754,6 +884,7 @@ mod tests {
             ascii: false,
             alt_screen: true,
             refresh_ms: 1_000,
+        docker_host: None,
         });
         for i in 0..(NOTICE_CAP * 3) {
             state.notify(format!("n{i}"), Severity::Info);

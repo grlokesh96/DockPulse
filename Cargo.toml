@@ -17,6 +17,19 @@ tokio = { version = "=1.50.0", default-features = false, features = ["macros", "
 # Phase 02 host metrics. Exact pin per docs/planning/TECHNOLOGY-EVALUATION.md §2.6;
 # smallest feature set only (never gpu/component/user). Resolved: sysinfo 0.40.5.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system", "disk", "network"] }
+# Phase 03 Docker adapter. Exact pin per docs/planning/TECHNOLOGY-EVALUATION.md §2.5 and
+# ADR-0006; only http+pipe transports (no ssl/ssh/websocket/buildkit). Bollard types are
+# confined to src/engine/docker.rs.
+bollard = { version = "=0.22.0", default-features = false, features = ["http", "pipe"] }
+# DTO fixtures/mapping for Docker payloads (Phase 03, evaluation §2.8). No unbounded_depth.
+serde = { version = "=1.0.230", features = ["derive"] }
+# StreamExt::next for the two Bollard streams consumed in engine/docker.rs (one-shot stats,
+# bounded events poll); already in the tree via Bollard (evaluation §2.7).
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
+# Runtime DTO mapping (engine::dto maps daemon JSON -> domain types; the Docker
+# adapter converts Bollard stubs to Values so Bollard types stay in docker.rs).
+# Already resolved transitively via Bollard; default-features off, no unbounded_depth.
+serde_json = { version = "=1.0.158", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tokio = { version = "=1.50.0", default-features = false, features = ["macros", "rt", "sync", "time", "test-util"] }

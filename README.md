@@ -3,11 +3,15 @@ Your containers. Your terminal. Complete visibility.
 
 ## Quick start
 
-DockPulse is a Rust 2024 terminal monitor. As of Phase 02, `monitor` shows
+DockPulse is a Rust 2024 terminal monitor. As of Phase 03, `monitor` shows
 real host metrics (CPU, memory, swap, disks, network) sampled in the
-background via `sysinfo`; it does not connect to Docker or Podman yet
-(container monitoring arrives in Phase 03). Sampling interval defaults to
-1 s and can be set with `--refresh-ms` (minimum 250).
+background via `sysinfo`, plus live Docker containers (state, health, CPU,
+memory, network and block-I/O rates, lifecycle events) collected read-only
+over the local socket or TCP. The engine endpoint comes from `--docker-host`,
+then `$DOCKER_HOST`, then the platform socket (`/var/run/docker.sock` or the
+Windows named pipe); connection state, backoff and stale data are shown in
+the UI. Sampling interval defaults to 1 s and can be set with `--refresh-ms`
+(minimum 250).
 
 Prerequisites: stable Rust 1.85 or newer (the first stable release with Rust 2024
 support), plus Cargo and rustfmt/clippy for the checks below.

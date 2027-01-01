@@ -5,7 +5,9 @@
 pub mod app;
 pub mod cli;
 pub mod clock;
+pub mod collect;
 pub mod demo;
+pub mod engine;
 pub mod error;
 pub mod metrics;
 pub mod replay;

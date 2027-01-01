@@ -8,10 +8,15 @@ use ratatui::{
 };
 
 use super::{format, theme::Theme};
-use crate::app::state::{AppState, ContainerRow, EngineStatus, Panel};
+use crate::{
+    app::state::{AppState, ContainerRow, EngineStatus, Panel},
+    engine::ConnectionState,
+};
 
 /// Width at which the IMAGE and MEM% columns appear.
 const FULL_COLUMNS_MIN_WIDTH: u16 = 90;
+/// Width at which network/block-I/O rate columns appear.
+const WIDE_COLUMNS_MIN_WIDTH: u16 = 128;
 
 pub fn title(state: &AppState, theme: &Theme) -> String {
     let table = &state.containers;
@@ -55,10 +60,24 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
 
     if table.total() == 0 {
         let message = match state.engine {
-            EngineStatus::NotConnected => {
-                "engine not connected - container monitoring arrives in Phase 03. Host-only view."
-            }
-            EngineStatus::Scripted => "no containers in this source",
+            EngineStatus::Scripted => "no containers in this source".to_owned(),
+            EngineStatus::NotConnected => match state.engine_health.state {
+                ConnectionState::Connecting => "connecting to engine...".to_owned(),
+                ConnectionState::Reconnecting => "reconnecting to engine...".to_owned(),
+                ConnectionState::Connected | ConnectionState::Degraded => {
+                    "no containers on this engine".to_owned()
+                }
+                ConnectionState::Incompatible => state
+                    .engine_health
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "engine incompatible with this client".to_owned()),
+                ConnectionState::Disconnected
+                | ConnectionState::Error
+                | ConnectionState::Disabled => state.engine_health.message.clone().unwrap_or_else(
+                    || "engine unreachable - retrying with backoff".to_owned(),
+                ),
+            },
         };
         frame.render_widget(Paragraph::new(message).block(block).style(theme.dim), area);
         return;
@@ -74,7 +93,29 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
     }
 
     let full = area.width >= FULL_COLUMNS_MIN_WIDTH;
-    let (headers, widths): (Vec<&str>, Vec<Constraint>) = if full {
+    let wide = area.width >= WIDE_COLUMNS_MIN_WIDTH;
+    let (headers, widths): (Vec<&str>, Vec<Constraint>) = if wide {
+        (
+            vec![
+                "NAME", "IMAGE", "STATE", "CPU", "MEM", "MEM%", "RESTART", "UPTIME", "NET RX",
+                "NET TX", "BLK RD", "BLK WR",
+            ],
+            vec![
+                Constraint::Min(12),
+                Constraint::Min(14),
+                Constraint::Length(14),
+                Constraint::Length(7),
+                Constraint::Length(10),
+                Constraint::Length(7),
+                Constraint::Length(8),
+                Constraint::Length(8),
+                Constraint::Length(9),
+                Constraint::Length(9),
+                Constraint::Length(9),
+                Constraint::Length(9),
+            ],
+        )
+    } else if full {
         (
             vec![
                 "NAME", "IMAGE", "STATE", "CPU", "MEM", "MEM%", "RESTART", "UPTIME",
@@ -107,7 +148,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
     let rows: Vec<Row<'_>> = table
         .visible_rows()
         .map(|row| {
-            let cells = cells_for(row, full, theme);
+            let cells = cells_for(row, full, wide, theme);
             Row::new(cells)
         })
         .collect();
@@ -122,13 +163,15 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
     frame.render_stateful_widget(widget, area, &mut state_table);
 }
 
-fn cells_for(row: &ContainerRow, full: bool, theme: &Theme) -> Vec<Cell<'static>> {
+fn cells_for(row: &ContainerRow, full: bool, wide: bool, theme: &Theme) -> Vec<Cell<'static>> {
     let name = if row.needs_attention() {
         format!("{} {}", row.name, theme.glyphs.attention)
     } else {
         row.name.to_string()
     };
-    let state_style = if row.needs_attention() {
+    let state_style = if row.stale {
+        theme.dim
+    } else if row.needs_attention() {
         theme.warn
     } else {
         theme.ok
@@ -138,7 +181,12 @@ fn cells_for(row: &ContainerRow, full: bool, theme: &Theme) -> Vec<Cell<'static>
         _ => row.state.label().to_owned(),
     };
     let mem_pct = format::percent(row.mem_pct());
-    let mut cells = vec![Cell::from(name)];
+    let name_cell = if row.stale {
+        Cell::from(name).style(theme.dim)
+    } else {
+        Cell::from(name)
+    };
+    let mut cells = vec![name_cell];
     if full {
         cells.push(Cell::from(row.image.to_string()));
     }
@@ -152,5 +200,11 @@ fn cells_for(row: &ContainerRow, full: bool, theme: &Theme) -> Vec<Cell<'static>
     }
     cells.push(Cell::from(row.restarts.to_string()));
     cells.push(Cell::from(format::duration_ms(row.uptime_ms)));
+    if wide {
+        cells.push(Cell::from(format::rate(row.net_rx_bps)));
+        cells.push(Cell::from(format::rate(row.net_tx_bps)));
+        cells.push(Cell::from(format::rate(row.blk_read_bps)));
+        cells.push(Cell::from(format::rate(row.blk_write_bps)));
+    }
     cells
 }

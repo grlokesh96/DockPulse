@@ -1,0 +1,42 @@
+[
+  {
+    "Id": "5b1e0c3a9d21abababababababababababababababababababababababababab",
+    "Names": [
+      "/webapp"
+    ],
+    "Image": "nginx:1.27",
+    "ImageID": "sha256:8c2b7a1c9d21e0f0aabbccdd00112233445566778899aabbccdd00112233",
+    "Command": "/docker-entrypoint.sh nginx -g 'daemon off;'",
+    "Created": 1767225600,
+    "Ports": [
+      {
+        "PrivatePort": 80,
+        "PublicPort": 8080,
+        "Type": "tcp",
+        "IP": "0.0.0.0"
+      },
+      {
+        "PrivatePort": 443,
+        "Type": "tcp"
+      }
+    ],
+    "Labels": {
+      "com.docker.compose.project": "dockpulse-dev",
+      "com.docker.compose.service": "web"
+    },
+    "State": "running",
+    "Status": "Up 2 hours (healthy)"
+  },
+  {
+    "Id": "c3a9d21aabbccdd0cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "Names": [
+      "/batch-worker"
+    ],
+    "Image": "python:3.12-slim",
+    "Created": 1767229000,
+    "Ports": [],
+    "Labels": {},
+    "State": "exited",
+    "Status": "Exited (137) 3 hours ago"
+  }
+]

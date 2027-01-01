@@ -1,0 +1,277 @@
+//! Scripted in-memory engine for tests and the collector's unit tests.
+//! Configuration is imperative (`set_containers`, `fail_next_calls`, ...)
+//! so a test can reprogram the engine between polls — flapping connections,
+//! vanishing containers, stale epochs — without threads or a daemon.
+
+use std::{collections::HashMap, sync::Mutex};
+
+use crate::{app::state::ContainerId, clock::UnixMs};
+
+use super::{
+    short_id, ContainerInfo, ContainerStatsRaw, Engine, EngineError, EngineFuture, EngineInfo,
+    LifecycleEvent,
+};
+
+#[derive(Default)]
+struct MockState {
+    info: Option<EngineInfo>,
+    info_error: Option<EngineError>,
+    containers: Vec<ContainerInfo>,
+    list_error: Option<EngineError>,
+    inspect: HashMap<ContainerId, Result<ContainerInfo, EngineError>>,
+    stats: HashMap<ContainerId, Result<ContainerStatsRaw, EngineError>>,
+    events: Vec<LifecycleEvent>,
+    fail_next: usize,
+    fail_next_error: Option<EngineError>,
+    calls: HashMap<&'static str, usize>,
+}
+
+pub struct MockEngine {
+    state: Mutex<MockState>,
+}
+
+impl MockEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Successful `ping`/`version` payload.
+    pub fn set_info(&self, info: EngineInfo) {
+        let mut state = self.lock();
+        state.info = Some(info);
+        state.info_error = None;
+    }
+
+    /// Every `ping` fails with `error` until `set_info` is called.
+    pub fn fail_ping(&self, error: EngineError) {
+        self.lock().info_error = Some(error);
+    }
+
+    /// Inventory returned by `list_containers`.
+    pub fn set_containers(&self, containers: Vec<ContainerInfo>) {
+        let mut state = self.lock();
+        state.containers = containers;
+        state.list_error = None;
+    }
+
+    /// Every `list_containers` fails with `error` until `set_containers`.
+    pub fn fail_list(&self, error: EngineError) {
+        self.lock().list_error = Some(error);
+    }
+
+    /// Programs one container's `inspect_container` result. Without an entry,
+    /// inspect falls back to the container's list record (or `NotFound`).
+    pub fn set_inspect(&self, id: ContainerId, result: Result<ContainerInfo, EngineError>) {
+        self.lock().inspect.insert(id, result);
+    }
+
+    /// Programs one container's `stats_once` result.
+    pub fn set_stats(&self, id: ContainerId, result: Result<ContainerStatsRaw, EngineError>) {
+        self.lock().stats.insert(id, result);
+    }
+
+    /// Appends events served by `events_since` (window-filtered there).
+    pub fn push_events(&self, events: Vec<LifecycleEvent>) {
+        self.lock().events.extend(events);
+    }
+
+    /// The next `count` trait calls (any method) fail with `error`.
+    pub fn fail_next_calls(&self, count: usize, error: EngineError) {
+        let mut state = self.lock();
+        state.fail_next = count;
+        state.fail_next_error = Some(error);
+    }
+
+    /// How often `method` ("ping", "list_containers", ...) was invoked.
+    pub fn calls(&self, method: &str) -> usize {
+        self.lock().calls.get(method).copied().unwrap_or(0)
+    }
+
+    pub fn total_calls(&self) -> usize {
+        self.lock().calls.values().sum()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, MockState> {
+        self.state.lock().expect("mock engine mutex poisoned")
+    }
+
+    /// Records a call and returns the injected failure, if any is armed.
+    fn enter(state: &mut MockState, method: &'static str) -> Option<EngineError> {
+        *state.calls.entry(method).or_insert(0) += 1;
+        if state.fail_next > 0 {
+            let error = state
+                .fail_next_error
+                .clone()
+                .unwrap_or_else(|| EngineError::Unavailable("injected failure".into()));
+            state.fail_next -= 1;
+            if state.fail_next == 0 {
+                state.fail_next_error = None;
+            }
+            return Some(error);
+        }
+        None
+    }
+}
+
+impl Default for MockEngine {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(MockState::default()),
+        }
+    }
+}
+
+impl Engine for MockEngine {
+    fn ping(&self) -> EngineFuture<'_, EngineInfo> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            if let Some(error) = Self::enter(&mut state, "ping") {
+                return Err(error);
+            }
+            if let Some(error) = &state.info_error {
+                return Err(error.clone());
+            }
+            Ok(state.info.clone().unwrap_or_default())
+        })
+    }
+
+    fn list_containers(&self) -> EngineFuture<'_, Vec<ContainerInfo>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            if let Some(error) = Self::enter(&mut state, "list_containers") {
+                return Err(error);
+            }
+            if let Some(error) = &state.list_error {
+                return Err(error.clone());
+            }
+            Ok(state.containers.clone())
+        })
+    }
+
+    fn inspect_container<'a>(
+        &'a self,
+        id: &'a ContainerId,
+    ) -> EngineFuture<'a, ContainerInfo> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            if let Some(error) = Self::enter(&mut state, "inspect_container") {
+                return Err(error);
+            }
+            if let Some(result) = state.inspect.get(id) {
+                return result.clone();
+            }
+            match state.containers.iter().find(|c| &c.id == id) {
+                Some(info) => Ok(info.clone()),
+                None => Err(EngineError::NotFound(short_id(id))),
+            }
+        })
+    }
+
+    fn stats_once<'a>(
+        &'a self,
+        id: &'a ContainerId,
+    ) -> EngineFuture<'a, ContainerStatsRaw> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            if let Some(error) = Self::enter(&mut state, "stats_once") {
+                return Err(error);
+            }
+            match state.stats.get(id) {
+                Some(result) => result.clone(),
+                None => Err(EngineError::NotFound(short_id(id))),
+            }
+        })
+    }
+
+    fn events_since(
+        &self,
+        since_unix_ms: Option<UnixMs>,
+        until_unix_ms: UnixMs,
+    ) -> EngineFuture<'_, Vec<LifecycleEvent>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            if let Some(error) = Self::enter(&mut state, "events_since") {
+                return Err(error);
+            }
+            Ok(state
+                .events
+                .iter()
+                .filter(|event| {
+                    let at = event.at_unix_ms;
+                    let after_since = since_unix_ms.is_none_or(|since| at.is_none_or(|t| t > since));
+                    let before_until = at.is_none_or(|t| t <= until_unix_ms);
+                    after_since && before_until
+                })
+                .cloned()
+                .collect())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::state::{ContainerId, ContainerState, Health};
+    use std::sync::Arc;
+
+    fn info(id: &str) -> ContainerInfo {
+        ContainerInfo {
+            id: ContainerId::new(id),
+            name: Arc::from("web"),
+            state: ContainerState::Running,
+            health: Health::Healthy,
+            ..ContainerInfo::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn mock_lists_and_inspects() {
+        let engine = MockEngine::new();
+        let one = info("aabbccdd0011");
+        engine.set_containers(vec![one.clone()]);
+        let listed = engine.list_containers().await.expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name.as_ref(), "web");
+        // Inspect falls back to the list record.
+        let inspected = engine.inspect_container(&one.id).await.expect("inspect");
+        assert_eq!(inspected.id, one.id);
+        assert_eq!(engine.calls("list_containers"), 1);
+        assert_eq!(engine.calls("inspect_container"), 1);
+    }
+
+    #[tokio::test]
+    async fn mock_injects_failures_then_recovers() {
+        let engine = MockEngine::new();
+        engine.fail_next_calls(2, EngineError::Unavailable("down".into()));
+        assert!(engine.ping().await.is_err());
+        assert!(engine.list_containers().await.is_err());
+        assert!(engine.ping().await.is_ok(), "injection exhausted");
+    }
+
+    #[tokio::test]
+    async fn mock_events_filter_by_window() {
+        let engine = MockEngine::new();
+        let id = ContainerId::new("aabbccdd0011");
+        engine.push_events(vec![
+            LifecycleEvent {
+                epoch: 1,
+                id: id.clone(),
+                action: super::super::LifecycleAction::Started,
+                exit_code: None,
+                oom_killed: false,
+                at_unix_ms: Some(1_000),
+            },
+            LifecycleEvent {
+                epoch: 1,
+                id,
+                action: super::super::LifecycleAction::Died,
+                exit_code: Some(1),
+                oom_killed: false,
+                at_unix_ms: Some(5_000),
+            },
+        ]);
+        let got = engine.events_since(Some(2_000), 6_000).await.expect("events");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].exit_code, Some(1));
+    }
+}

@@ -26,6 +26,7 @@ pub fn sanitize_row(row: &ContainerRow) -> ContainerRow {
     let mut clean = row.clone();
     clean.name = sanitize_text(&row.name).into();
     clean.image = sanitize_text(&row.image).into();
+    clean.status = sanitize_text(&row.status).into();
     clean
 }
 

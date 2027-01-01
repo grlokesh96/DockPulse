@@ -1,0 +1,29 @@
+{
+  "read": "2026-01-01T00:00:10.000000000Z",
+  "cpu_stats": {
+    "cpu_usage": {
+      "total_usage": 1200000000
+    },
+    "system_cpu_usage": 20000000000,
+    "online_cpus": 4
+  },
+  "memory_stats": {
+    "usage": 800000000,
+    "limit": 9223372036854771712,
+    "stats": {
+      "inactive_file": 300000000,
+      "total_inactive_file": 300000000,
+      "anon": 450000000
+    }
+  },
+  "networks": {
+    "eth0": {
+      "rx_bytes": 42000,
+      "tx_bytes": 21000
+    }
+  },
+  "blkio_stats": {
+    "io_service_bytes_recursive": null,
+    "io_serviced_recursive": null
+  }
+}

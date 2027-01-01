@@ -2,6 +2,7 @@
 //! performs I/O or awaits. Producers only send `AppEvent`s.
 
 pub mod containers;
+pub mod engine;
 pub mod overlays;
 pub mod ui;
 
@@ -21,6 +22,8 @@ use crate::{
 
 /// Host values older than this (by app clock) are marked stale.
 pub const HOST_STALE_MS: u64 = 3_000;
+/// Engine values older than this (by app clock) are marked stale.
+pub const ENGINE_STALE_MS: u64 = 3_000;
 
 pub fn update(state: &mut AppState, event: AppEvent) -> Changed {
     match event {
@@ -32,6 +35,20 @@ pub fn update(state: &mut AppState, event: AppEvent) -> Changed {
         AppEvent::Resize(_, _) => Changed::REDRAW,
         AppEvent::HostSample(sample) => apply_host_sample(state, sample),
         AppEvent::HostError(error) => apply_host_error(state, error),
+        AppEvent::EngineHealth(health) => engine::apply_engine_health(state, health),
+        AppEvent::EngineInventory {
+            epoch,
+            containers,
+            now_unix_ms,
+        } => engine::apply_engine_inventory(state, epoch, containers, now_unix_ms),
+        AppEvent::EngineStats {
+            epoch,
+            at_ms,
+            updates,
+        } => engine::apply_engine_stats(state, epoch, at_ms, updates),
+        AppEvent::EngineEvents { epoch, events } => {
+            engine::apply_engine_events(state, epoch, events)
+        }
         AppEvent::Shutdown => {
             state.quit = true;
             Changed::NONE
@@ -143,6 +160,7 @@ fn tick(state: &mut AppState, now: u64) -> Changed {
     let mut redraw = before != state.notices.len();
 
     redraw |= stale_host_notice(state, now);
+    redraw |= stale_engine_notice(state, now);
     redraw |= playback_tick(state, dt);
     Changed { redraw }
 }
@@ -165,6 +183,27 @@ fn stale_host_notice(state: &mut AppState, now: u64) -> bool {
     }
     state.host_stale_notice_shown = true;
     state.notify("host metrics stale (no fresh samples)", Severity::Warn);
+    true
+}
+
+/// A connected engine that stopped delivering (collector alive but channel
+/// quiet) gets one stale marking + notice per streak; rows stay visible.
+fn stale_engine_notice(state: &mut AppState, now: u64) -> bool {
+    if state.mode != Mode::Monitor || state.engine_stale_notice_shown {
+        return false;
+    }
+    if !state.engine_health.state.is_connected() {
+        return false;
+    }
+    let Some(last_ok) = state.engine_last_ok else {
+        return false;
+    };
+    if now.saturating_sub(last_ok) <= ENGINE_STALE_MS {
+        return false;
+    }
+    state.engine_stale_notice_shown = true;
+    state.containers.mark_all_stale();
+    state.notify("engine data stale (no fresh samples)", Severity::Warn);
     true
 }
 
