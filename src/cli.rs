@@ -5,6 +5,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use crate::{
     config::{merge::FlagOverrides, ConfigError, DiagConfig, RecordConfig, ThemeChoice, Warning},
     logs::LogLimits,
+    record::{RecordStart, Recorder},
+    replay::{Reader, Speed},
     ui::theme::ThemeKind,
 };
 
@@ -12,6 +14,8 @@ use crate::{
 pub enum Mode {
     Monitor,
     Demo,
+    Record,
+    Replay,
 }
 
 impl Mode {
@@ -19,6 +23,8 @@ impl Mode {
         match self {
             Self::Monitor => "monitor",
             Self::Demo => "demo",
+            Self::Record => "record",
+            Self::Replay => "replay",
         }
     }
 
@@ -26,8 +32,64 @@ impl Mode {
         match self {
             Self::Monitor => "dockpulse monitor",
             Self::Demo => "dockpulse demo",
+            Self::Record => "dockpulse record",
+            Self::Replay => "dockpulse replay",
         }
     }
+}
+
+/// Where a recording's bytes go. Opened during CLI pre-flight (in
+/// `main`) so path/permission errors exit 2 before any UI starts.
+#[derive(Debug)]
+pub enum RecordSink {
+    File(std::fs::File),
+    /// `--output -`: JSONL to stdout; the UI draws to stderr.
+    Stdout,
+}
+
+/// A validated recording session, ready for `Recorder::start`.
+#[derive(Debug)]
+pub struct RecordRuntime {
+    pub start: RecordStart,
+    pub sink: RecordSink,
+    /// Display path for status/final messages (`None` for stdout).
+    pub path: Option<PathBuf>,
+}
+
+impl RecordRuntime {
+    pub const fn sink_is_stdout(&self) -> bool {
+        matches!(self.sink, RecordSink::Stdout)
+    }
+
+    pub fn into_recorder(self) -> Recorder {
+        use crate::record::{FileSink, StdoutSink};
+        match self.sink {
+            RecordSink::File(file) => Recorder::start(FileSink::new(file), self.start),
+            RecordSink::Stdout => Recorder::start(StdoutSink::new(), self.start),
+        }
+    }
+}
+
+/// An opened recording ready for deterministic playback.
+#[derive(Debug)]
+pub struct ReplayRuntime {
+    pub reader: Reader,
+    pub path: PathBuf,
+    pub speed: Speed,
+}
+
+/// Arguments of the `record` subcommand (values still to be validated
+/// against config defaults in `main`'s pre-flight).
+#[derive(Clone, Debug, Default)]
+pub struct RecordArgs {
+    pub duration: Option<u64>,
+    pub output: Option<PathBuf>,
+    pub max_bytes: Option<u64>,
+    pub include_logs: bool,
+    pub include_host: bool,
+    pub force: bool,
+    pub format: Option<String>,
+    pub stats_every_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
@@ -89,17 +151,64 @@ pub struct Cli {
     pub log_tail: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 enum Commands {
     /// Monitor local host and container workloads (default).
     Monitor,
     /// Play the deterministic, offline demo scenario.
-    Demo,
+    Demo {
+        /// Write the demo scenario to this file as dockpulse.record/1 and exit.
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// Playback speed: 0.25, 0.5, 1, 2, 4, or 8 (default 4).
+        #[arg(long)]
+        speed: Option<f64>,
+    },
+    /// Record host/container activity to a local incident file (monitor UI).
+    Record {
+        /// Recording length in seconds (default 300; 0 is rejected).
+        #[arg(long)]
+        duration: Option<u64>,
+        /// Output file (default ./dockpulse-<timestamp>.jsonl). "-" writes JSONL
+        /// to stdout and requires --format jsonl with stdout redirected.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Maximum recording size in bytes (default 67108864).
+        #[arg(long)]
+        max_bytes: Option<u64>,
+        /// Include container log lines in the recording.
+        #[arg(long)]
+        include_logs: bool,
+        /// Include the machine hostname in the recording header.
+        #[arg(long)]
+        include_host: bool,
+        /// Overwrite the output file if it already exists.
+        #[arg(long)]
+        force: bool,
+        /// Output format (only "jsonl" exists; required for --output -).
+        #[arg(long)]
+        format: Option<String>,
+        /// Host-metric sampling cadence in milliseconds.
+        #[arg(long)]
+        stats_every_ms: Option<u64>,
+    },
+    /// Play back a recorded incident file offline (no engine, no network).
+    Replay {
+        /// Recording file in dockpulse.record/1 format.
+        file: PathBuf,
+        /// Playback speed: 0.25, 0.5, 1, 2, 4, or 8 (default 1).
+        #[arg(long)]
+        speed: Option<f64>,
+    },
 }
 
 /// Resolved runtime settings. Built from the CLI plus an environment lookup, so
 /// resolution is testable without touching the process environment.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// The `*_runtime` fields carry pre-flight-opened handles (recording
+/// file, replay reader) built by `main` after resolution; they are
+/// `None` in tests and for other modes.
+#[derive(Debug)]
 pub struct Settings {
     pub mode: Mode,
     pub theme: ThemeKind,
@@ -115,15 +224,81 @@ pub struct Settings {
     pub log_limits: LogLimits,
     pub diag: DiagConfig,
     pub record: RecordConfig,
+    /// Validated recording session (`Mode::Record` only).
+    pub record_runtime: Option<RecordRuntime>,
+    /// Opened recording (`Mode::Replay` only).
+    pub replay_runtime: Option<ReplayRuntime>,
+    /// Demo playback speed override (`demo --speed`).
+    pub demo_speed: Option<Speed>,
 }
 
 pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 impl Cli {
     pub fn mode(&self) -> Mode {
-        match self.command {
+        match &self.command {
+            Some(Commands::Demo { .. }) => Mode::Demo,
+            Some(Commands::Record { .. }) => Mode::Record,
+            Some(Commands::Replay { .. }) => Mode::Replay,
             Some(Commands::Monitor) | None => Mode::Monitor,
-            Some(Commands::Demo) => Mode::Demo,
+        }
+    }
+
+    /// `record` subcommand arguments, when invoked.
+    pub fn record_args(&self) -> Option<RecordArgs> {
+        match &self.command {
+            Some(Commands::Record {
+                duration,
+                output,
+                max_bytes,
+                include_logs,
+                include_host,
+                force,
+                format,
+                stats_every_ms,
+            }) => Some(RecordArgs {
+                duration: *duration,
+                output: output.clone(),
+                max_bytes: *max_bytes,
+                include_logs: *include_logs,
+                include_host: *include_host,
+                force: *force,
+                format: format.clone(),
+                stats_every_ms: *stats_every_ms,
+            }),
+            _ => None,
+        }
+    }
+
+    /// `replay` subcommand file argument, when invoked.
+    pub fn replay_file(&self) -> Option<&Path> {
+        match &self.command {
+            Some(Commands::Replay { file, .. }) => Some(file.as_path()),
+            _ => None,
+        }
+    }
+
+    /// Raw `replay --speed` value, when invoked.
+    pub fn replay_speed_value(&self) -> Option<f64> {
+        match &self.command {
+            Some(Commands::Replay { speed, .. }) => *speed,
+            _ => None,
+        }
+    }
+
+    /// `demo --record <file>` target, when invoked.
+    pub fn demo_record_path(&self) -> Option<&Path> {
+        match &self.command {
+            Some(Commands::Demo { record, .. }) => record.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Raw `demo --speed` value, when invoked.
+    pub fn demo_speed_value(&self) -> Option<f64> {
+        match &self.command {
+            Some(Commands::Demo { speed, .. }) => *speed,
+            _ => None,
         }
     }
 
@@ -175,6 +350,9 @@ impl Cli {
                 log_limits: config.log_limits,
                 diag: config.diag,
                 record: config.record,
+                record_runtime: None,
+                replay_runtime: None,
+                demo_speed: None,
             },
             warnings,
         ))
@@ -199,6 +377,9 @@ impl Cli {
                 log_limits: LogLimits::default(),
                 diag: DiagConfig::default(),
                 record: RecordConfig::default(),
+                record_runtime: None,
+                replay_runtime: None,
+                demo_speed: None,
             },
         }
     }

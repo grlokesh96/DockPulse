@@ -18,6 +18,15 @@ constructs no engine, no collector, and no socket.
 [ADR-0010](../adr/0010-offline-replay.md) ·
 [MODULE-DESIGN M14/M15](../architecture/MODULE-DESIGN.md)
 
+## Implementation status
+
+Implemented on the Phase 06 branch (PR requested against `main`, not
+merged). Schema `dockpulse.record/1` frozen. Acceptance R-1…R-15 pinned
+by `tests/record_replay.rs` and `tests/replay_offline.rs` with fixtures
+in `tests/fixtures/recordings/`. Known limitations: D009 (Mount)
+findings are not recorded (schema subject is host|container) and do not
+re-derive on replay; see `PROGRESS.md` Phase 06 section.
+
 ## Global Constraints
 
 - Format `dockpulse.record/1`; envelope `{v, seq, t_ms, kind, …}`; additive changes only.

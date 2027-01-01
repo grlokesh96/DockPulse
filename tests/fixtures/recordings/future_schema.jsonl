@@ -1,0 +1,1 @@
+{"first_seq":1,"host":{"arch":"x86_64","logical_cpus":8,"mem_total":17179869184,"os":"linux"},"kind":"header","options":{"include_logs":false,"max_bytes":67108864,"stats_every":1000},"recorded_at_ms":1700000000000,"schema":"dockpulse.record/2","seq":1,"t_ms":0,"tick_ms":1000,"tool_version":"0.1.0-test","v":2}

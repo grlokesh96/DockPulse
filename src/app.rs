@@ -30,12 +30,19 @@ use crate::{
     cli::{Mode, Settings},
     clock::{Clock, RealClock},
     collect::{ENGINE_QUEUE, run_engine_collector, CollectorConfig},
-    engine::endpoint,
+    engine::{LifecycleAction, LifecycleEvent, endpoint, short_id},
     error::AppError,
     logs::{LOG_QUEUE, LogStreamManager},
     metrics::{
         collector::{HOST_QUEUE, run_host_collector},
         host::SysinfoSource,
+    },
+    record::{
+        FinaliseReason, RecordStats,
+        schema::{
+            ContainerStatBody, DroppedBody, FindingBody, HostMetricBody, InventoryBody,
+            InventoryContainer, LifecycleBody, LogBody, RecordEvent,
+        },
     },
     terminal::{CrosstermTerminal, TerminalGuard},
     ui,
@@ -72,50 +79,115 @@ pub fn run(settings: Settings) -> Result<(), AppError> {
 
 fn run_inner(settings: Settings) -> Result<(), AppError> {
     let interrupt = Interrupt::new()?;
+    // `--output -` puts recording JSONL on stdout; the terminal (guard
+    // escapes and ratatui backend) must then draw to stderr instead.
+    let ui_to_stderr = settings
+        .record_runtime
+        .as_ref()
+        .is_some_and(crate::cli::RecordRuntime::sink_is_stdout);
+    let ops = if ui_to_stderr {
+        CrosstermTerminal::to_stderr()
+    } else {
+        CrosstermTerminal::default()
+    };
     let mut guard =
-        TerminalGuard::with_options(CrosstermTerminal, settings.alt_screen, settings.mouse)
-        .map_err(|error| error.context("could not initialise terminal"))?;
+        TerminalGuard::with_options(ops, settings.alt_screen, settings.mouse)
+            .map_err(|error| error.context("could not initialise terminal"))?;
 
     // Catch UI panics while the guard is still alive so cleanup errors are not lost.
     let result = panic::catch_unwind(AssertUnwindSafe(|| run_ui(settings, &interrupt)));
     let cleanup = guard.cleanup();
 
-    match result {
-        Ok(result) => match result {
-            Ok(()) => cleanup,
-            Err(error) => Err(error.with_cleanup(cleanup)),
+    // The screen is restored now: the recording summary can be printed.
+    let (outcome, record_summary) = match result {
+        Ok((outcome, summary)) => (outcome, summary),
+        Err(payload) => (
+            Err(AppError::new(format!(
+                "terminal session panicked: {}; terminal cleanup was attempted",
+                panic_message(payload)
+            ))),
+            None,
+        ),
+    };
+    let mut record_error: Option<AppError> = None;
+    if let Some((stats, path)) = &record_summary {
+        match &stats.error {
+            Some(error) => {
+                eprintln!("dockpulse: recording failed: {error}");
+                record_error = Some(AppError::new(format!("recording failed: {error}")));
+            }
+            None => {
+                let where_ = path.as_ref().map_or_else(
+                    || "stdout".to_owned(),
+                    |p| p.display().to_string(),
+                );
+                eprintln!(
+                    "dockpulse: recording saved to {where_}: {} events, {} bytes, {} dropped, reason {}",
+                    stats.events,
+                    stats.bytes,
+                    stats.dropped_total(),
+                    stats.reason.as_deref().unwrap_or("signal")
+                );
+            }
+        }
+    }
+
+    match outcome {
+        Ok(()) => match cleanup {
+            Ok(()) => match record_error {
+                Some(error) => Err(error),
+                None => Ok(()),
+            },
+            Err(error) => Err(error),
         },
-        Err(payload) => Err(AppError::new(format!(
-            "terminal session panicked: {}; terminal cleanup was attempted",
-            panic_message(payload)
-        ))
-        .with_cleanup(cleanup)),
+        Err(error) => Err(error.with_cleanup(cleanup)),
     }
 }
 
-fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
+fn run_ui(
+    settings: Settings,
+    interrupt: &Interrupt,
+) -> (Result<(), AppError>, Option<(RecordStats, Option<std::path::PathBuf>)>) {
     let mode = settings.mode;
     let docker_host = settings.docker_host.clone();
     let refresh_ms = settings.refresh_ms;
     let mouse = settings.mouse;
+    let record_ui_to_stderr = settings
+        .record_runtime
+        .as_ref()
+        .is_some_and(crate::cli::RecordRuntime::sink_is_stdout);
+    let live = matches!(mode, Mode::Monitor | Mode::Record);
     let mut state = AppState::new(settings);
-    update::rebuild_from_replay_if_demo(&mut state);
+    update::initial_replay_load(&mut state);
 
-    let backend = CrosstermBackend::new(io::stdout());
-    let mut terminal = Terminal::new(backend)
+    let writer: Box<dyn io::Write + Send> = if record_ui_to_stderr {
+        Box::new(io::stderr())
+    } else {
+        Box::new(io::stdout())
+    };
+    let backend = CrosstermBackend::new(writer);
+    let mut terminal = match Terminal::new(backend)
         .map_err(AppError::from)
-        .map_err(|error| error.context("could not create terminal renderer"))?;
+        .map_err(|error| error.context("could not create terminal renderer"))
+    {
+        Ok(t) => t,
+        Err(e) => return (Err(e), None),
+    };
 
     let (tx, mut rx) = mpsc::channel(INPUT_QUEUE);
     let stop_input = Arc::new(AtomicBool::new(false));
     let _input = spawn_input_thread(tx.clone(), Arc::clone(&stop_input), mouse);
     drop(tx);
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .map_err(AppError::from)
-        .map_err(|error| error.context("could not start runtime"))?;
+        .map_err(|error| error.context("could not start runtime"))
+    {
+        Ok(r) => r,
+        Err(e) => return (Err(e), None),
+    };
 
     let clock = Arc::new(RealClock::new());
     let (host_tx, host_rx) = mpsc::channel(HOST_QUEUE);
@@ -127,17 +199,18 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
     // Demo mode gets a disabled manager; monitor mode connects lazily on
     // the first StartLogs effect (never contacts Docker at startup here).
     let (log_tx, log_rx) = mpsc::channel(LOG_QUEUE);
-    let mut log_manager = if mode == Mode::Monitor {
+    let mut log_manager = if live {
         LogStreamManager::with_endpoint(endpoint::resolve(docker_host.as_deref()))
     } else {
         LogStreamManager::disabled()
     };
+    let mut record_summary: Option<(RecordStats, Option<std::path::PathBuf>)> = None;
     let result = runtime.block_on(async {
-        // Monitor mode collects real host metrics on a background task
-        // (refreshes run in the blocking pool). Demo mode is scripted
-        // replay and must not touch the real machine, so it gets no
-        // collector; its channel simply never receives.
-        let collector = (mode == Mode::Monitor).then(|| {
+        // Monitor/record mode collects real host metrics on a background
+        // task (refreshes run in the blocking pool). Demo/replay modes
+        // are offline playback and must not touch the real machine, so
+        // they get no collector; the channel simply never receives.
+        let collector = live.then(|| {
             let cancel = Arc::clone(&cancel);
             let clock: Arc<dyn Clock> = clock.clone();
             let host_tx = host_tx.take().expect("host sender present once");
@@ -158,14 +231,14 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
                 .await;
             })
         });
-        if mode != Mode::Monitor {
+        if !live {
             drop(host_tx.take());
         }
 
-        // Monitor mode also polls the container engine on a background task.
-        // Endpoint resolution happens here; the collector owns connect
-        // retries and backoff from then on.
-        let engine_collector = (mode == Mode::Monitor).then(|| {
+        // Monitor/record mode also polls the container engine on a
+        // background task. Endpoint resolution happens here; the
+        // collector owns connect retries and backoff from then on.
+        let engine_collector = live.then(|| {
             let cancel = Arc::clone(&cancel);
             let clock: Arc<dyn Clock> = clock.clone();
             let engine_tx = engine_tx.take().expect("engine sender present once");
@@ -193,7 +266,7 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
                 .await;
             })
         });
-        if mode != Mode::Monitor {
+        if !live {
             drop(engine_tx.take());
         }
 
@@ -217,6 +290,27 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
         )
         .await;
 
+        // Recording finalise: flush + sync + end line, joined on the
+        // blocking pool so the loop never stalls on disk. Runs for every
+        // exit path that reached the loop (q, Ctrl+C, duration, size
+        // limit, or a draw error).
+        if let Some(recorder) = state.recorder.take() {
+            let reason = state.record_finalise.unwrap_or(FinaliseReason::Signal);
+            let path = state.record_path.clone();
+            record_summary = Some(
+                match tokio::task::spawn_blocking(move || recorder.finalise(reason)).await {
+                    Ok(stats) => (stats, path),
+                    Err(_) => (
+                        RecordStats {
+                            error: Some("recording writer thread panicked".to_owned()),
+                            ..RecordStats::default()
+                        },
+                        path,
+                    ),
+                },
+            );
+        }
+
         log_manager.shutdown().await;
         cancel.store(true, Ordering::Relaxed);
         if let Some(collector) = collector {
@@ -232,7 +326,7 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
     stop_input.store(true, Ordering::Relaxed);
     // Dropping the runtime here abandons any pending work; the input thread exits on its next poll.
     drop(runtime);
-    result
+    (result, record_summary)
 }
 
 /// The event loop. `draw` is injected so tests can run it without a terminal.
@@ -387,16 +481,312 @@ where
 }
 
 /// Routes one event through the reducer, marks the frame dirty when asked,
-/// and collects any effects for the log-stream manager.
+/// collects any effects for the log-stream manager, and — in record
+/// mode only — mirrors the applied event into the recording writer.
+/// The hook runs after the reducer so findings observe post-update
+/// state; it never blocks (the recorder queue is drop-counted).
 fn apply_changed(
     state: &mut AppState,
     event: AppEvent,
     dirty: &mut bool,
     effects: &mut Vec<Effect>,
 ) {
+    let hook_event = if state.recorder.is_some() {
+        Some(event.clone())
+    } else {
+        None
+    };
     let changed = update::update(state, event);
     *dirty |= changed.redraw;
     effects.extend(changed.effects);
+    if let Some(event) = hook_event {
+        record_hook(state, &event);
+    }
+}
+
+/// Producer tap for `Mode::Record`: translates applied live events into
+/// schema events. Sensitive data is excluded by construction — only the
+/// allow-listed fields of each schema kind are read (no env, argv,
+/// digests, process lists, or log text unless `--include-logs`).
+///
+/// `pub` (not `pub(crate)`) so integration tests can drive the exact
+/// production tap without a TTY runtime.
+pub fn record_hook(state: &mut AppState, event: &AppEvent) {
+    let start_tick = *state.record_hook.start_tick.get_or_insert(state.now);
+    let now_rel = state.now.saturating_sub(start_tick);
+    let rec_start_unix = state
+        .recorder
+        .as_ref()
+        .map_or(0, crate::record::Recorder::start_unix_ms);
+
+    let mut bodies: Vec<RecordEvent> = Vec::new();
+    match event {
+        AppEvent::HostSample(sample) => {
+            let hook = &mut state.record_hook;
+            let stats_every = state
+                .recorder
+                .as_ref()
+                .map_or(1_000, crate::record::Recorder::stats_every_ms);
+            if hook.last_host_sent.elapsed().as_millis() as u64 >= stats_every.max(1) {
+                hook.last_host_sent = std::time::Instant::now();
+                bodies.push(RecordEvent::HostMetric(HostMetricBody {
+                    cpu_pct: sample.cpu_pct,
+                    mem_used: sample.mem_used,
+                    mem_total: sample.mem_total,
+                    swap_used: sample.swap_used,
+                    net_rx_bps: sample.net_rx_bps,
+                    net_tx_bps: sample.net_tx_bps,
+                    disk_read_bps: sample.disk_read_bps,
+                    disk_write_bps: sample.disk_write_bps,
+                    load1: sample.load1,
+                    per_core: (!sample.per_core_pct.is_empty())
+                        .then(|| sample.per_core_pct.clone()),
+                }));
+            }
+        }
+        AppEvent::EngineInventory { containers, .. } => {
+            let sig: Vec<String> = containers
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{}:{}:{}:{}:{}:{:?}:{:?}",
+                        short_id(&c.id),
+                        c.state.label(),
+                        c.health.label(),
+                        c.restart_count,
+                        c.started_at_ms.unwrap_or(0),
+                        c.mem_limit,
+                        c.exit_code
+                    )
+                })
+                .collect();
+            let due = {
+                let hook = &state.record_hook;
+                sig != hook.last_inventory_sig
+                    || hook.last_inventory_at.elapsed().as_millis() as u64
+                        >= crate::record::limits::INVENTORY_INTERVAL_MS
+            };
+            if due {
+                let mut containers_out: Vec<InventoryContainer> =
+                    Vec::with_capacity(containers.len());
+                for c in containers {
+                    containers_out.push(InventoryContainer {
+                        id12: short_id(&c.id),
+                        name: c.name.to_string(),
+                        image: c.image.to_string(),
+                        state: c.state.label().to_owned(),
+                        health: Some(c.health.label().to_owned()),
+                        compose_project: c.compose_project.clone(),
+                        ports: c.ports.iter().take(8).cloned().collect(),
+                        started_at_ms: c
+                            .started_at_ms
+                            .map(|u| u.saturating_sub(rec_start_unix)),
+                        mem_limit: c.mem_limit,
+                        restart_count: u64::from(c.restart_count),
+                        exit_code: c.exit_code,
+                        oom_killed: c.oom_killed,
+                    });
+                }
+                bodies.push(RecordEvent::Inventory(InventoryBody {
+                    containers: containers_out,
+                }));
+                let hook = &mut state.record_hook;
+                hook.last_inventory_sig = sig;
+                hook.last_inventory_at = std::time::Instant::now();
+            }
+        }
+        AppEvent::EngineStats { updates, .. } => {
+            for update_item in updates {
+                let restart_count = state
+                    .containers
+                    .get(&update_item.id)
+                    .map_or(0, |row| row.restarts as u64);
+                let m = &update_item.metrics;
+                bodies.push(RecordEvent::ContainerStat(ContainerStatBody {
+                    id12: short_id(&update_item.id),
+                    cpu_pct: m.cpu_pct,
+                    mem_used: m.mem_used,
+                    mem_limit: m.mem_limit,
+                    mem_pct: m.mem_pct,
+                    net_rx_bps: m.net_rx_bps,
+                    net_tx_bps: m.net_tx_bps,
+                    blk_read_bps: m.blk_read_bps,
+                    blk_write_bps: m.blk_write_bps,
+                    restart_count,
+                    reset: m.reset,
+                }));
+            }
+        }
+        AppEvent::EngineEvents { events, .. } => {
+            for ev in events {
+                if let Some(body) = lifecycle_body(ev, rec_start_unix, now_rel) {
+                    bodies.push(RecordEvent::Lifecycle(body));
+                }
+            }
+        }
+        AppEvent::LogBatch(batch) => {
+            let include = state
+                .recorder
+                .as_ref()
+                .is_some_and(crate::record::Recorder::include_logs);
+            if include {
+                for line in &batch.lines {
+                    bodies.push(RecordEvent::Log(LogBody {
+                        container: Some(short_id(&line.container)),
+                        stream: match line.stream {
+                            crate::engine::LogStreamKind::Stdout => "stdout".to_owned(),
+                            crate::engine::LogStreamKind::Stderr => "stderr".to_owned(),
+                        },
+                        text: line.text.to_string(),
+                    }));
+                }
+            }
+        }
+        _ => {}
+    }
+
+    // Findings: emit whenever an open finding's signature changes.
+    // (Mount subjects have no schema representation — host|id12 only —
+    // so D009 findings are derived again on replay from host samples
+    // whenever mounts are present in the recording's host metrics.)
+    {
+        let open = state.diag.open_findings();
+        let mut fresh: Vec<RecordEvent> = Vec::new();
+        for f in &open {
+            use crate::diag::Subject;
+            let subject = match &f.subject {
+                Subject::Host => "host".to_owned(),
+                Subject::Container(id) => short_id(id),
+                Subject::Mount(_) => continue,
+            };
+            let first_rel = f.first_seen_ms.saturating_sub(start_tick);
+            let sig = format!(
+                "{}|{}|{}|{}",
+                f.severity.label(),
+                f.observedness.label(),
+                f.last_seen_ms.saturating_sub(start_tick),
+                f.occurrences
+            );
+            let key = (f.rule.code().to_owned(), subject.clone(), first_rel);
+            let hook = &mut state.record_hook;
+            if hook.finding_sigs.get(&key).is_some_and(|cur| *cur == sig) {
+                continue;
+            }
+            if hook.finding_sigs.len() > 4_096 {
+                hook.finding_sigs.clear();
+            }
+            hook.finding_sigs.insert(key, sig);
+            fresh.push(RecordEvent::Finding(FindingBody {
+                rule: f.rule.code().to_owned(),
+                subject,
+                severity: f.severity.label().to_owned(),
+                state: f.observedness.label().to_owned(),
+                title: crate::sanitize::sanitize_text(&f.title),
+                evidence: f
+                    .evidence
+                    .pairs()
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            crate::sanitize::sanitize_text(k),
+                            crate::sanitize::sanitize_text(v),
+                        )
+                    })
+                    .collect(),
+                first_seen_ms: first_rel,
+                last_seen_ms: f.last_seen_ms.saturating_sub(start_tick),
+                occurrences: f.occurrences,
+            }));
+        }
+        bodies.extend(fresh);
+    }
+
+    // Dropped counters, at most every 30 s, only when non-zero.
+    {
+        let report_due = state.record_hook.last_report_at.elapsed().as_millis() as u64
+            >= crate::record::limits::DROPPED_REPORT_MS;
+        if report_due {
+            let app_dropped = state.host_counters.dropped_samples;
+            let log_dropped = state.logs.dropped();
+            let rec_dropped = state
+                .recorder
+                .as_ref()
+                .map_or(0, |r| r.snapshot().dropped_record_events);
+            let hook = &mut state.record_hook;
+            let window_ms = crate::record::limits::DROPPED_REPORT_MS;
+            let mut any = false;
+            if app_dropped > hook.reported_app_dropped {
+                bodies.push(RecordEvent::Dropped(DroppedBody {
+                    channel: "app_event".to_owned(),
+                    count: app_dropped - hook.reported_app_dropped,
+                    window_ms,
+                }));
+                any = true;
+            }
+            if log_dropped > hook.reported_log_dropped {
+                bodies.push(RecordEvent::Dropped(DroppedBody {
+                    channel: "log_batch".to_owned(),
+                    count: log_dropped - hook.reported_log_dropped,
+                    window_ms,
+                }));
+                any = true;
+            }
+            if rec_dropped > hook.reported_record_dropped {
+                bodies.push(RecordEvent::Dropped(DroppedBody {
+                    channel: "record_event".to_owned(),
+                    count: rec_dropped - hook.reported_record_dropped,
+                    window_ms,
+                }));
+                any = true;
+            }
+            if any {
+                hook.reported_app_dropped = app_dropped;
+                hook.reported_log_dropped = log_dropped;
+                hook.reported_record_dropped = rec_dropped;
+                hook.last_report_at = std::time::Instant::now();
+            }
+        }
+    }
+
+    if let Some(recorder) = &state.recorder {
+        for body in &bodies {
+            recorder.record_now(body);
+        }
+    }
+}
+
+fn lifecycle_body(
+    ev: &LifecycleEvent,
+    rec_start_unix: u64,
+    now_rel: u64,
+) -> Option<LifecycleBody> {
+    let (event, health) = match ev.action {
+        LifecycleAction::Started => ("start", None),
+        LifecycleAction::Stopped => ("stop", None),
+        LifecycleAction::Died => ("die", None),
+        LifecycleAction::Restarting => ("restart", None),
+        LifecycleAction::OomKilled => ("oom", None),
+        LifecycleAction::HealthHealthy => ("health_status", Some("healthy")),
+        LifecycleAction::HealthUnhealthy => ("health_status", Some("unhealthy")),
+        LifecycleAction::HealthStarting => ("health_status", Some("starting")),
+        LifecycleAction::Created
+        | LifecycleAction::Paused
+        | LifecycleAction::Unpaused
+        | LifecycleAction::Killed
+        | LifecycleAction::Destroyed
+        | LifecycleAction::Other => return None,
+    };
+    Some(LifecycleBody {
+        id12: short_id(&ev.id),
+        event: event.to_owned(),
+        exit_code: ev.exit_code,
+        oom_killed: Some(ev.oom_killed),
+        health: health.map(ToOwned::to_owned),
+        at_ms: ev
+            .at_unix_ms
+            .map(|u| u.saturating_sub(rec_start_unix))
+            .unwrap_or(now_rel),
+    })
 }
 
 fn spawn_input_thread(

@@ -10,16 +10,28 @@ pub mod ui;
 use std::sync::Arc;
 
 use super::{
-    event::{AppEvent, Changed},
+    event::{AppEvent, Changed, Effect},
     state::{
-        AppState, ContainerRow, ContainerState, Health, NOTICE_TTL_MS, Overlay, Severity,
+        AppState, ContainerId, ContainerRow, ContainerState, Health, NOTICE_TTL_MS, Overlay,
+        Severity,
     },
 };
 use crate::{
     cli::Mode,
     diag::{ContainerFeed, ContainerSample, DiagInputs, HealthObs, HostFeed, MountSample},
+    engine::{
+        ContainerInfo, ContainerStatUpdate, LifecycleAction, LifecycleEvent, LogStreamKind,
+    },
+    logs::LogLine,
     metrics::{HostSample, history::HostHistory, source::HostError},
-    replay::{Player, Snapshot},
+    record::{
+        schema::{
+            ContainerStatBody, FindingBody, HostMetricBody, LifecycleBody, RecordEnvelope,
+            RecordEvent,
+        },
+        FinaliseReason,
+    },
+    replay::Player,
     sanitize,
     ui::keys::{self, Action, Context},
 };
@@ -60,6 +72,12 @@ pub fn update(state: &mut AppState, event: AppEvent) -> Changed {
         }
         AppEvent::LogBatch(batch) => logs::apply_log_batch(state, batch),
         AppEvent::LogStreamEnded { key, reason } => logs::apply_log_ended(state, key, reason),
+        AppEvent::Finding(finding) => {
+            // Offline replay only: recorded findings ingest as display
+            // evidence alongside reducer-derived ones.
+            state.diag.ingest_recorded(finding);
+            Changed::REDRAW
+        }
         AppEvent::Shutdown => {
             state.quit = true;
             Changed::NONE
@@ -82,6 +100,7 @@ pub(crate) fn context(state: &AppState) -> Context {
         log_input: state.ui.log_search_input.is_some(),
         focus: state.ui.focus,
         replay: state.replay.is_some(),
+        scrubber: matches!(state.ui.overlay, Some(Overlay::Scrubber { .. })),
     }
 }
 
@@ -169,10 +188,16 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
         Action::NextGroup => containers::next_group(state),
         Action::FilterCycle(forward) => containers::filter_menu_cycle(state, forward),
         Action::SeekBy(ms) => ui::seek_by(state, ms),
+        Action::SeekStart => ui::seek_edge(state, false),
+        Action::SeekEnd => ui::seek_edge(state, true),
         Action::TogglePlayback => ui::toggle_playback(state),
         Action::Faster => ui::speed(state, true),
         Action::Slower => ui::speed(state, false),
         Action::ResetSpeed => ui::reset_speed(state),
+        Action::ToggleScrubber => ui::toggle_scrubber(state),
+        Action::ScrubBy(ms) => ui::scrub_by(state, ms),
+        Action::ScrubJump => ui::scrub_jump(state),
+        Action::NextFinding => ui::next_finding(state),
     }
 }
 
@@ -223,17 +248,40 @@ fn tick(state: &mut AppState, now: u64) -> Changed {
 
     redraw |= stale_host_notice(state, now);
     redraw |= stale_engine_notice(state, now);
-    redraw |= playback_tick(state, dt);
+    let (played, effects) = playback_tick(state, dt);
+    redraw |= played;
+    redraw |= recording_tick(state);
     // Diagnostics evaluate every fifth tick (and immediately on lifecycle
     // events, in `apply_engine_events`).
     state.diag_tick_count += 1;
     if state.diag_tick_count % 5 == 0 {
         redraw |= run_diag_eval(state);
     }
-    Changed {
-        redraw,
-        effects: Vec::new(),
+    Changed { redraw, effects }
+}
+
+/// Refreshes the header recording status and asks for a graceful stop
+/// when the writer finalised (size limit / error) or the requested
+/// duration elapsed. Finalising itself is the runtime's job after the
+/// loop, so the reducer never blocks on the writer thread.
+fn recording_tick(state: &mut AppState) -> bool {
+    let Some(recorder) = &state.recorder else {
+        return false;
+    };
+    let snap = recorder.snapshot();
+    if let Some(status) = &mut state.recording {
+        status.elapsed_ms = recorder.elapsed_ms();
+        status.events = snap.events;
+        status.bytes = snap.bytes;
+        status.dropped = snap.dropped_total();
     }
+    if snap.is_finalised() {
+        state.quit = true;
+    } else if recorder.is_expired() {
+        state.record_finalise = Some(FinaliseReason::Duration);
+        state.quit = true;
+    }
+    true
 }
 
 /// Builds [`DiagInputs`] from buffered samples/events plus current rows,
@@ -417,39 +465,67 @@ pub(crate) fn with_replay<R>(
     Some(result)
 }
 
-fn playback_tick(state: &mut AppState, dt: u64) -> bool {
+fn playback_tick(state: &mut AppState, dt: u64) -> (bool, Vec<Effect>) {
     let paused = state.ui.paused;
+    let mut effects: Vec<Effect> = Vec::new();
+    let mut redraw = false;
     with_replay(state, |player, state| {
-        let step = player.advance(dt);
+        let base = player.base_unix_ms();
+        let adv = player.advance(dt);
+        if adv.moved {
+            redraw = true;
+        }
+        if let Some(err) = player.playback_error() {
+            if !state.replay_error_notified {
+                state.replay_error_notified = true;
+                state.notify(
+                    sanitize::sanitize_text(&format!("replay stopped: {err}")),
+                    Severity::Crit,
+                );
+                redraw = true;
+            }
+        }
         if paused {
-            // Display is frozen: due events are skipped and the view is rebuilt on resume.
-            return false;
+            // Display frozen (P key): the playhead moved but nothing is
+            // applied; resuming rebuilds from the player source, and
+            // seeking while paused rebuilds here too. (Space-pause stops
+            // the player itself, so this path is display-freeze only.)
+            return;
         }
-        for event in &player.events()[step.range.clone()] {
-            apply_snapshot(state, &event.snapshot);
+        for env in &adv.applied {
+            let changed = apply_record_event(state, env, base);
+            redraw |= changed.redraw;
+            effects.extend(changed.effects);
         }
-        step.moved
-    })
-    .unwrap_or(false)
+        if !adv.applied.is_empty() {
+            logs::recompute_visible(state);
+        }
+    });
+    (redraw, effects)
 }
 
-/// Demo mode starts at the first script event; monitor mode has nothing to load.
-pub fn rebuild_from_replay_if_demo(state: &mut AppState) {
+/// Loads the t=0 frame before the first draw (demo and file replay).
+/// Monitor/record modes have no player and skip this.
+pub fn initial_replay_load(state: &mut AppState) {
     if state.replay.is_some() {
-        // Apply the t=0 events before the first frame, so the demo never starts blank.
-        with_replay(state, |player, _| {
-            player.advance(0);
-        });
         rebuild_from_replay(state);
     }
 }
 
-/// Rebuilds host history, logs and findings from the start of the script up to the playhead.
-/// Diagnostics re-derive from the replayed samples (engine state resets,
-/// then the same snapshots feed it again up to the playhead).
+/// Rebuilds host history, containers, logs and findings from the player
+/// source up to the playhead: the visible state after any seek, by
+/// construction identical to linear playback reaching the same point.
+/// Diagnostics re-derive from the replayed samples (engine state
+/// resets, then the same events feed it again up to the playhead).
 pub(crate) fn rebuild_from_replay(state: &mut AppState) {
+    // Apply functions skip display edits while paused; a rebuild must
+    // land fully behind the freeze, so lift it for the duration.
+    let was_paused = state.ui.paused;
+    state.ui.paused = false;
     with_replay(state, |player, state| {
+        let base = player.base_unix_ms();
         state.history = HostHistory::new();
+        state.host = HostSample::default();
         state.host_last_ok = None;
         state.host_counters = super::state::DropCounters::default();
         state.logs.clear();
@@ -457,46 +533,289 @@ pub(crate) fn rebuild_from_replay(state: &mut AppState) {
         state.diag_pending_events.clear();
         state.diag_host_pending.clear();
         state.diag_container_pending.clear();
-        match player.current_index() {
-            Some(last) => {
-                for event in &player.events()[..=last] {
-                    apply_snapshot(state, &event.snapshot);
-                }
+        state.engine_now_unix = 0;
+        state.engine_last_ok = None;
+        state.containers.reconcile(Vec::new());
+        if let Some(clock) = &state.replay_clock {
+            clock.set(0, base);
+        }
+        player.for_each_rebuild(|env| {
+            apply_record_event(state, env, base);
+        });
+        logs::recompute_visible(state);
+        if let Some(err) = player.playback_error() {
+            if !state.replay_error_notified {
+                state.replay_error_notified = true;
+                state.notify(
+                    sanitize::sanitize_text(&format!("replay stopped: {err}")),
+                    Severity::Crit,
+                );
             }
-            None => state.containers.reconcile(Vec::new()),
         }
     });
+    state.ui.paused = was_paused;
 }
 
-/// Applies one absolute snapshot. Every string from the script is sanitized here.
-/// Snapshot-carried findings are ignored: the diagnostics engine derives
-/// findings from the same samples/events through the reducer (Phase 05).
-pub(crate) fn apply_snapshot(state: &mut AppState, snapshot: &Snapshot) {
-    state.host = sanitize::sanitize_host(&snapshot.host);
-    state.history.push(&snapshot.host);
-    let stamp = if snapshot.host.at_ms > 0 {
-        state.host_last_ok = Some(snapshot.host.at_ms);
-        snapshot.host.at_ms
-    } else {
-        state.now
+/// Applies one recorded envelope through the same reducer paths as
+/// live mode (`AppEvent::HostSample`, `EngineInventory`, `EngineStats`,
+/// `EngineEvents`, `Finding`). Stamps the one replay clock first:
+/// tick = envelope `t_ms`, unix = recording base + `t_ms`. Engine
+/// effects are returned for the runtime (a no-op in replay modes,
+/// where no log manager streams).
+pub(crate) fn apply_record_event(
+    state: &mut AppState,
+    env: &RecordEnvelope,
+    base_unix_ms: u64,
+) -> Changed {
+    if let Some(clock) = &state.replay_clock {
+        clock.set(env.t_ms, base_unix_ms.saturating_add(env.t_ms));
+    }
+    match &env.event {
+        RecordEvent::Header(_)
+        | RecordEvent::Dropped(_)
+        | RecordEvent::End(_) => Changed::NONE,
+        RecordEvent::HostMetric(body) => {
+            let sample = host_sample_from(body, env.t_ms);
+            update(state, AppEvent::HostSample(Arc::new(sample)))
+        }
+        RecordEvent::Inventory(body) => {
+            let containers: Vec<ContainerInfo> = body
+                .containers
+                .iter()
+                .map(|c| container_info_from(c, base_unix_ms))
+                .collect();
+            update(
+                state,
+                AppEvent::EngineInventory {
+                    epoch: 1,
+                    containers,
+                    now_unix_ms: base_unix_ms.saturating_add(env.t_ms),
+                },
+            )
+        }
+        RecordEvent::ContainerStat(body) => update(
+            state,
+            AppEvent::EngineStats {
+                epoch: 1,
+                at_ms: env.t_ms,
+                updates: vec![stat_update_from(body)],
+            },
+        ),
+        RecordEvent::Lifecycle(body) => update(
+            state,
+            AppEvent::EngineEvents {
+                epoch: 1,
+                events: vec![lifecycle_from(body, base_unix_ms.saturating_add(env.t_ms))],
+            },
+        ),
+        RecordEvent::Finding(body) => match finding_from(body) {
+            Some(finding) => update(state, AppEvent::Finding(finding)),
+            None => Changed::NONE,
+        },
+        RecordEvent::Log(body) => {
+            // Ingestion boundary: the store sanitizes + truncates.
+            // Visible-line recompute is deferred to the batch end by
+            // the pump/rebuild caller (one recompute per batch).
+            state.logs.push_line(LogLine {
+                at: base_unix_ms.saturating_add(env.t_ms),
+                source_ts: None,
+                container: body
+                    .container
+                    .as_deref()
+                    .map(ContainerId::new)
+                    .unwrap_or_else(|| ContainerId::new("")),
+                stream: if body.stream == "stderr" {
+                    LogStreamKind::Stderr
+                } else {
+                    LogStreamKind::Stdout
+                },
+                text: Arc::from(body.text.as_str()),
+                truncated: false,
+            });
+            Changed::REDRAW
+        }
+    }
+}
+
+fn host_sample_from(body: &HostMetricBody, at_ms: u64) -> HostSample {
+    let mem_pct = match (body.mem_used, body.mem_total) {
+        (Some(used), Some(total)) if total > 0 => {
+            Some((((used as f64 / total as f64) * 1000.0).round() / 10.0) as f32)
+        }
+        _ => None,
     };
-    state.containers.reconcile(
-        snapshot
-            .containers
-            .iter()
-            .map(sanitize::sanitize_row)
-            .collect(),
-    );
-    for line in &snapshot.logs {
-        // Ingestion boundary: the store sanitizes + truncates (demo path).
-        state.logs.push_line(line.clone());
+    HostSample {
+        at_ms,
+        cpu_pct: body.cpu_pct,
+        per_core_pct: body.per_core.clone().unwrap_or_default(),
+        mem_pct,
+        mem_used: body.mem_used,
+        mem_total: body.mem_total,
+        mem_available: None,
+        mem_free: None,
+        swap_pct: None,
+        swap_used: body.swap_used,
+        swap_total: None,
+        load1: body.load1,
+        uptime_s: None,
+        net_rx_bps: body.net_rx_bps,
+        net_tx_bps: body.net_tx_bps,
+        disk_read_bps: body.disk_read_bps,
+        disk_write_bps: body.disk_write_bps,
+        mounts: Vec::new(),
+        networks: Vec::new(),
+        os: None,
+        kernel: None,
+        dropped_since_last: 0,
     }
-    logs::recompute_visible(state);
-    // Feed diagnostics with this snapshot's samples (sanitized rows/host).
-    let host = state.host.clone();
-    buffer_host_feed(state, &host, stamp);
-    let rows: Vec<ContainerRow> = state.containers.all_rows().cloned().collect();
-    for row in &rows {
-        buffer_container_sample(state, row, stamp);
+}
+
+fn container_info_from(
+    c: &crate::record::schema::InventoryContainer,
+    base_unix_ms: u64,
+) -> ContainerInfo {
+    ContainerInfo {
+        id: ContainerId::new(&c.id12),
+        name: Arc::from(c.name.as_str()),
+        image: Arc::from(c.image.as_str()),
+        state: parse_container_state(&c.state),
+        health: parse_health(c.health.as_deref()),
+        status: Arc::from(""),
+        created_at_ms: None,
+        started_at_ms: c.started_at_ms.map(|t| base_unix_ms.saturating_add(t)),
+        finished_at_ms: None,
+        restart_count: u32::try_from(c.restart_count).unwrap_or(u32::MAX),
+        exit_code: c.exit_code,
+        oom_killed: c.oom_killed,
+        mem_limit: c.mem_limit,
+        ports: c.ports.clone(),
+        compose_project: c.compose_project.clone(),
     }
+}
+
+fn parse_container_state(s: &str) -> ContainerState {
+    match s {
+        "running" => ContainerState::Running,
+        "restarting" => ContainerState::Restarting,
+        "exited" => ContainerState::Exited,
+        "paused" => ContainerState::Paused,
+        "created" => ContainerState::Created,
+        "dead" => ContainerState::Dead,
+        "starting" => ContainerState::Starting,
+        "stopping" => ContainerState::Stopping,
+        "removing" => ContainerState::Removing,
+        _ => ContainerState::Unknown,
+    }
+}
+
+fn parse_health(s: Option<&str>) -> Health {
+    match s {
+        Some("healthy") => Health::Healthy,
+        Some("unhealthy") => Health::Unhealthy,
+        Some("starting") => Health::Starting,
+        Some("none") => Health::None,
+        _ => Health::Unavailable,
+    }
+}
+
+fn stat_update_from(b: &ContainerStatBody) -> ContainerStatUpdate {
+    ContainerStatUpdate {
+        id: ContainerId::new(&b.id12),
+        metrics: crate::engine::stats::ContainerMetrics {
+            cpu_pct: b.cpu_pct,
+            mem_used: b.mem_used,
+            mem_limit: b.mem_limit,
+            mem_available: None,
+            mem_pct: b.mem_pct,
+            mem_partial: false,
+            net_rx_bps: b.net_rx_bps,
+            net_tx_bps: b.net_tx_bps,
+            blk_read_bps: b.blk_read_bps,
+            blk_write_bps: b.blk_write_bps,
+            net_rx_bytes: None,
+            net_tx_bytes: None,
+            blk_read_bytes: None,
+            blk_write_bytes: None,
+            blk_read_ops: None,
+            blk_write_ops: None,
+            reset: b.reset,
+        },
+    }
+}
+
+fn lifecycle_from(b: &LifecycleBody, at_unix_ms: u64) -> LifecycleEvent {
+    let action = match b.event.as_str() {
+        "start" => LifecycleAction::Started,
+        "stop" => LifecycleAction::Stopped,
+        "die" => LifecycleAction::Died,
+        "restart" => LifecycleAction::Restarting,
+        "oom" => LifecycleAction::OomKilled,
+        "health_status" => match b.health.as_deref() {
+            Some("healthy") => LifecycleAction::HealthHealthy,
+            Some("unhealthy") => LifecycleAction::HealthUnhealthy,
+            Some("starting") => LifecycleAction::HealthStarting,
+            _ => LifecycleAction::Other,
+        },
+        _ => LifecycleAction::Other,
+    };
+    LifecycleEvent {
+        epoch: 1,
+        id: ContainerId::new(&b.id12),
+        action,
+        exit_code: b.exit_code,
+        oom_killed: b.oom_killed.unwrap_or(false),
+        at_unix_ms: Some(at_unix_ms),
+    }
+}
+
+fn finding_from(b: &FindingBody) -> Option<crate::diag::Finding> {
+    use crate::diag::{Evidence, Finding, Observedness, RuleId, Severity as DiagSeverity, Subject};
+    let rule = match b.rule.as_str() {
+        "D001" => RuleId::D001,
+        "D002" => RuleId::D002,
+        "D003" => RuleId::D003,
+        "D004" => RuleId::D004,
+        "D005" => RuleId::D005,
+        "D006" => RuleId::D006,
+        "D007" => RuleId::D007,
+        "D008" => RuleId::D008,
+        "D009" => RuleId::D009,
+        "D010" => RuleId::D010,
+        _ => return None,
+    };
+    let subject = if b.subject == "host" {
+        Subject::Host
+    } else if crate::record::schema::is_id12(&b.subject) {
+        Subject::Container(ContainerId::new(&b.subject))
+    } else {
+        return None;
+    };
+    let severity = match b.severity.as_str() {
+        "warn" => DiagSeverity::Warn,
+        "crit" => DiagSeverity::Crit,
+        _ => DiagSeverity::Info,
+    };
+    let observedness = if b.state == "suspected" {
+        Observedness::Suspected
+    } else {
+        Observedness::Observed
+    };
+    let mut evidence = Evidence::new();
+    for (k, v) in &b.evidence {
+        evidence.push(
+            &sanitize::sanitize_text(k),
+            sanitize::sanitize_text(v),
+        );
+    }
+    Some(Finding {
+        rule,
+        subject,
+        severity,
+        observedness,
+        title: Arc::from(sanitize::sanitize_text(&b.title).as_str()),
+        evidence,
+        first_seen_ms: b.first_seen_ms,
+        last_seen_ms: b.last_seen_ms,
+        occurrences: b.occurrences,
+    })
 }

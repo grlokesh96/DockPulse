@@ -4,7 +4,7 @@ use super::{rebuild_from_replay, with_replay};
 use crate::{
     app::{
         event::Changed,
-        state::{AppState, Panel, Severity},
+        state::{AppState, Overlay, Panel, Severity},
     },
     ui::keys::Action,
 };
@@ -130,4 +130,90 @@ pub fn speed(state: &mut AppState, faster: bool) -> Changed {
 pub fn reset_speed(state: &mut AppState) -> Changed {
     with_replay(state, |player, _| player.reset_speed());
     Changed::REDRAW
+}
+
+/// Opens (or closes) the replay scrubber overlay at the playhead.
+pub fn toggle_scrubber(state: &mut AppState) -> Changed {
+    if matches!(state.ui.overlay, Some(Overlay::Scrubber { .. })) {
+        state.ui.overlay = None;
+        return Changed::REDRAW;
+    }
+    let head = with_replay(state, |player, _| player.head_ms());
+    match head {
+        Some(head) => {
+            state.ui.overlay = Some(Overlay::Scrubber { pos_ms: head });
+            Changed::REDRAW
+        }
+        None => Changed::NONE,
+    }
+}
+
+/// Moves the scrubber draft position (not the playhead).
+pub fn scrub_by(state: &mut AppState, delta_ms: i64) -> Changed {
+    let duration = with_replay(state, |player, _| player.duration_ms())
+        .unwrap_or(0);
+    if let Some(Overlay::Scrubber { pos_ms }) = &mut state.ui.overlay {
+        let moved = if delta_ms >= 0 {
+            pos_ms.saturating_add(delta_ms as u64)
+        } else {
+            pos_ms.saturating_sub(delta_ms.unsigned_abs())
+        };
+        *pos_ms = moved.min(duration);
+        Changed::REDRAW
+    } else {
+        Changed::NONE
+    }
+}
+
+/// Jumps the playhead to the scrubber position and closes the overlay.
+pub fn scrub_jump(state: &mut AppState) -> Changed {
+    let pos = match state.ui.overlay {
+        Some(Overlay::Scrubber { pos_ms }) => pos_ms,
+        _ => return Changed::NONE,
+    };
+    state.ui.overlay = None;
+    with_replay(state, |player, _| player.seek_to(pos));
+    rebuild_from_replay(state);
+    Changed::REDRAW
+}
+
+/// Jumps to the next finding after the playhead (recorded incidents
+/// first, then the derived diagnostics timeline) and focuses the
+/// incidents panel.
+pub fn next_finding(state: &mut AppState) -> Changed {
+    let mut target: Option<u64> = None;
+    with_replay(state, |player, _| {
+        let head = player.head_ms();
+        target = player
+            .incidents()
+            .iter()
+            .map(|i| i.t_ms)
+            .filter(|t| *t > head)
+            .min();
+    });
+    if target.is_none() {
+        // Derived timeline stamps share the playhead's relative tick
+        // domain in replay (feeds are stamped with envelope t_ms).
+        let head = with_replay(state, |player, _| player.head_ms()).unwrap_or(0);
+        target = state
+            .diag
+            .timeline()
+            .iter()
+            .filter(|e| e.kind == crate::diag::TimelineKind::Opened)
+            .map(|e| e.at_ms)
+            .filter(|t| *t > head)
+            .min();
+    }
+    match target {
+        Some(t) => {
+            with_replay(state, |player, _| player.seek_to(t));
+            rebuild_from_replay(state);
+            let _ = focus(state, Panel::Incidents);
+            Changed::REDRAW
+        }
+        None => {
+            state.notify("no later finding in this replay", Severity::Info);
+            Changed::REDRAW
+        }
+    }
 }

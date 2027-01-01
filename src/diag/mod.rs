@@ -477,6 +477,30 @@ impl DiagEngine {
         open
     }
 
+    /// Ingests a finding carried by a recording (offline replay). The
+    /// recorded finding opens (or refreshes) the tracker slot as display
+    /// evidence without touching derivation state, so sample-derived
+    /// findings still open/resolve on cadence while recorded-only
+    /// findings (e.g. whose samples were dropped) remain visible.
+    pub fn ingest_recorded(&mut self, finding: Finding) {
+        let key = (finding.rule, finding.subject.clone());
+        let first_seen = finding.first_seen_ms;
+        let tr = self
+            .trackers
+            .entry(key)
+            .or_insert_with(|| Tracker::new(first_seen));
+        let replace = match &tr.open {
+            None => true,
+            Some(cur) => {
+                finding.last_seen_ms > cur.last_seen_ms
+                    || cur.first_seen_ms != finding.first_seen_ms
+            }
+        };
+        if replace {
+            tr.open = Some(finding);
+        }
+    }
+
     /// Worst open severity for one container, if any (drives row glyphs).
     pub fn worst_open_for(&self, id: &ContainerId) -> Option<Severity> {
         self.trackers

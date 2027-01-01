@@ -13,6 +13,7 @@ pub mod engine;
 pub mod logs;
 pub mod error;
 pub mod metrics;
+pub mod record;
 pub mod replay;
 pub mod sanitize;
 pub mod terminal;

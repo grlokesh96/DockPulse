@@ -53,17 +53,57 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
         spans.push(Span::raw(" | "));
         spans.push(Span::raw(format!("{os}")));
     }
-    if let Some(player) = &state.replay {
+    if let Some(status) = &state.recording {
         spans.push(Span::raw(" | "));
         spans.push(Span::styled(
             format!(
-                "replay {} / {} {}",
-                format::clock_mmss(player.head_ms()),
-                format::clock_mmss(player.duration_ms()),
-                player.speed().label()
+                "recording {} · {} · {} events",
+                format::clock_mmss(status.elapsed_ms),
+                format::bytes(status.bytes),
+                status.events
             ),
             theme.accent,
         ));
+        if status.dropped > 0 {
+            spans.push(Span::styled(
+                format!(" | dropped {}", status.dropped),
+                theme.warn,
+            ));
+        }
+    }
+    if let Some(player) = &state.replay {
+        spans.push(Span::raw(" | "));
+        let state_label = match player.state() {
+            crate::replay::PlayState::Playing => "playing",
+            crate::replay::PlayState::Paused => "paused",
+            crate::replay::PlayState::Ended => "ended",
+        };
+        spans.push(Span::styled(
+            format!(
+                "replay {} / {} {} {}",
+                format::clock_mmss(player.head_ms()),
+                format::clock_mmss(player.duration_ms()),
+                player.speed().label(),
+                state_label
+            ),
+            theme.accent,
+        ));
+        if state.mode == Mode::Replay {
+            // Offline by construction: no engine exists in this mode.
+            spans.push(Span::styled(" | offline", theme.dim));
+        }
+        if player.truncated() {
+            spans.push(Span::styled(" | truncated", theme.warn));
+        }
+        if player.seq_gap_count() > 0 {
+            spans.push(Span::styled(
+                format!(" | gaps: {}", player.seq_gap_count()),
+                theme.warn,
+            ));
+        }
+        if let Some(err) = player.playback_error() {
+            spans.push(Span::styled(format!(" | error: {err}"), theme.crit));
+        }
     }
     if state.ui.paused {
         spans.push(Span::styled(" | PAUSED", theme.warn));

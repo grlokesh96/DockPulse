@@ -1,27 +1,10 @@
-//! Replay player over an in-memory script. Phase 06 replaces the script source
-//! with recorded JSONL; the player and the update path stay the same.
+//! Deterministic offline replay: a bounded reader/index over
+//! `dockpulse.record/1` files plus the playback state machine
+//! (ADR-0010). The embedded demo is the same machinery fed from an
+//! in-memory `Vec<RecordEnvelope>`.
 
 pub mod player;
+pub mod reader;
 
-use crate::app::state::{ContainerRow, Finding, LogLine};
-use crate::metrics::HostSample;
-
-pub use player::{PlayState, Player, Speed, Step};
-
-/// Everything the UI needs at one instant. Values are absolute, so applying the
-/// latest snapshot is enough to show the correct state.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Snapshot {
-    pub host: HostSample,
-    pub containers: Vec<ContainerRow>,
-    /// Log lines emitted since the previous snapshot.
-    pub logs: Vec<LogLine>,
-    /// Open findings at this instant.
-    pub findings: Vec<Finding>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ScriptEvent {
-    pub t_ms: u64,
-    pub snapshot: Snapshot,
-}
+pub use player::{Advance, PlayState, Player, Speed};
+pub use reader::{IncidentRef, IndexEntry, Reader, ReplayError, SeqGap};

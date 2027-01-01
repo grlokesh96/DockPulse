@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use crate::{
     cli::{Mode, Settings},
-    clock::{TickMs, UnixMs},
+    clock::{ManualClock, TickMs, UnixMs},
     engine::EngineHealth,
     logs::{LogFilter, LogLimits, LogStreamStatus, StreamKey},
     metrics::{HostSample, history::HostHistory},
-    replay::Player,
+    record::{FinaliseReason, Recorder},
+    replay::{Player, Speed},
     ui::theme::ThemeKind,
 };
 
@@ -78,6 +79,63 @@ pub enum Overlay {
         hide_stopped: bool,
         state: Option<ContainerState>,
     },
+    /// Replay scrubber (`t` in replay modes): `pos_ms` is the draft
+    /// playhead; Enter jumps, Esc cancels.
+    Scrubber { pos_ms: u64 },
+}
+
+/// Live recording status for the header (refreshed from the writer
+/// stats on every tick while recording).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingStatus {
+    pub path_display: String,
+    pub started_unix_ms: u64,
+    pub elapsed_ms: u64,
+    pub events: u64,
+    pub bytes: u64,
+    pub dropped: u64,
+}
+
+/// Producer-side bookkeeping for the recording hook (runtime only;
+/// never rendered). Lives in state so the hook in `app.rs` can borrow
+/// both the recorder and this bookkeeping across `apply_changed`.
+#[derive(Debug)]
+pub struct RecordHookState {
+    pub last_host_sent: std::time::Instant,
+    pub last_inventory_at: std::time::Instant,
+    pub last_inventory_sig: Vec<String>,
+    pub last_report_at: std::time::Instant,
+    pub reported_app_dropped: u64,
+    pub reported_log_dropped: u64,
+    pub reported_record_dropped: u64,
+    /// (rule, subject, first_seen_tick) -> emitted signature.
+    pub finding_sigs: HashMap<(String, String, u64), String>,
+    /// App tick when the hook first ran; finding stamps convert
+    /// tick -> recording-relative with this origin.
+    pub start_tick: Option<u64>,
+}
+
+impl RecordHookState {
+    pub fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            last_host_sent: now,
+            last_inventory_at: now,
+            last_inventory_sig: Vec::new(),
+            last_report_at: now,
+            reported_app_dropped: 0,
+            reported_log_dropped: 0,
+            reported_record_dropped: 0,
+            finding_sigs: HashMap::new(),
+            start_tick: None,
+        }
+    }
+}
+
+impl Default for RecordHookState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Legacy source tag: demo rows are scripted; monitor rows arrive from the
@@ -872,26 +930,96 @@ pub struct AppState {
     pub log_tail: usize,
     pub notices: VecDeque<Notice>,
     pub replay: Option<Player>,
+    /// The one clock replay stamps events with (demo/replay modes):
+    /// tick = playhead position, unix = recording base + playhead.
+    pub replay_clock: Option<Arc<ManualClock>>,
+    /// Recording file being played (`Mode::Replay` display only).
+    pub replay_path: Option<std::path::PathBuf>,
+    /// Live recorder (`Mode::Record` only), owned by the runtime.
+    pub recorder: Option<Recorder>,
+    /// Header-visible recording status, refreshed per tick.
+    pub recording: Option<RecordingStatus>,
+    /// Output path for the final recording summary (`None` = stdout).
+    pub record_path: Option<std::path::PathBuf>,
+    /// Producer bookkeeping for the recording hook.
+    pub record_hook: RecordHookState,
+    /// Set when duration expiry asked for a graceful stop; consumed by
+    /// the runtime to finalise with `reason:"duration"`.
+    pub record_finalise: Option<FinaliseReason>,
+    /// A streaming playback error was already notified once.
+    pub replay_error_notified: bool,
     pub now: TickMs,
     pub last_tick: Option<TickMs>,
     pub quit: bool,
 }
 
+/// A `ManualClock` parked at a Unix base with tick 0 (replay origin).
+fn manual_clock_at(unix_ms: UnixMs) -> Arc<ManualClock> {
+    let clock = ManualClock::new();
+    clock.set_unix(unix_ms);
+    Arc::new(clock)
+}
+
 impl AppState {
     /// Builds the state for a mode. Demo mode loads the scripted replay;
     /// monitor mode starts at `EngineHealth::connecting` and fills from the
-    /// engine collector's first poll.
-    pub fn new(settings: Settings) -> Self {
-        let (engine, replay) = match settings.mode {
-            Mode::Monitor => (EngineStatus::NotConnected, None),
+    /// engine collector's first poll. Record mode attaches a live
+    /// recorder; replay mode attaches the opened file's player. Both
+    /// replay-bearing modes get the one `ManualClock` that stamps
+    /// replayed events.
+    pub fn new(mut settings: Settings) -> Self {
+        let mut recorder: Option<Recorder> = None;
+        let mut recording: Option<RecordingStatus> = None;
+        let mut record_path: Option<std::path::PathBuf> = None;
+        let mut replay_path: Option<std::path::PathBuf> = None;
+        let (engine, replay, replay_clock) = match settings.mode {
+            Mode::Monitor | Mode::Record => (EngineStatus::NotConnected, None, None),
             Mode::Demo => (
                 EngineStatus::Scripted,
-                Some(Player::new(crate::demo::scenario())),
+                Some(Player::new_memory(
+                    crate::demo::scenario(),
+                    1_000,
+                    settings.demo_speed.unwrap_or(Speed::DEFAULT),
+                )),
+                Some(manual_clock_at(0)),
             ),
+            Mode::Replay => {
+                let runtime = settings
+                    .replay_runtime
+                    .take()
+                    .expect("replay mode requires an opened recording");
+                let base = runtime.reader.header().recorded_at_ms;
+                replay_path = Some(runtime.path.clone());
+                (
+                    EngineStatus::Scripted,
+                    Some(Player::new_file(runtime.reader, runtime.speed)),
+                    Some(manual_clock_at(base)),
+                )
+            }
         };
+        if settings.mode == Mode::Record {
+            if let Some(runtime) = settings.record_runtime.take() {
+                record_path = runtime.path.clone();
+                let path_display = runtime
+                    .path
+                    .as_ref()
+                    .map_or_else(|| "-".to_owned(), |p| p.display().to_string());
+                let rec = runtime.into_recorder();
+                let started_unix_ms = rec.start_unix_ms();
+                recording = Some(RecordingStatus {
+                    path_display,
+                    started_unix_ms,
+                    elapsed_ms: 0,
+                    events: 0,
+                    bytes: 0,
+                    dropped: 0,
+                });
+                recorder = Some(rec);
+            }
+        }
         let engine_health = match settings.mode {
-            Mode::Monitor => EngineHealth::connecting(),
-            Mode::Demo => EngineHealth::disabled(),
+            Mode::Monitor | Mode::Record => EngineHealth::connecting(),
+            Mode::Demo | Mode::Replay => EngineHealth::disabled(),
         };
         Self {
             mode: settings.mode,
@@ -928,6 +1056,14 @@ impl AppState {
             log_tail: settings.log_tail,
             notices: VecDeque::with_capacity(NOTICE_CAP),
             replay,
+            replay_clock,
+            replay_path,
+            recorder,
+            recording,
+            record_path,
+            record_hook: RecordHookState::new(),
+            record_finalise: None,
+            replay_error_notified: false,
             now: 0,
             last_tick: None,
             quit: false,
@@ -1219,6 +1355,9 @@ mod tests {
         log_limits: crate::logs::LogLimits::default(),
         diag: crate::config::DiagConfig::default(),
         record: crate::config::RecordConfig::default(),
+            record_runtime: None,
+            replay_runtime: None,
+            demo_speed: None,
         });
         for i in 0..(NOTICE_CAP * 3) {
             state.notify(format!("n{i}"), Severity::Info);
