@@ -58,6 +58,8 @@ fn settings() -> Settings {
         record_runtime: None,
         replay_runtime: None,
         demo_speed: None,
+        allow_actions: false,
+        engine: dockpulse::engine::discovery::EngineKind::Auto,
     }
 }
 

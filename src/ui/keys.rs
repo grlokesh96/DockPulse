@@ -15,6 +15,13 @@ pub struct Context {
     pub replay: bool,
     /// Replay scrubber overlay open (`t` in replay modes).
     pub scrubber: bool,
+    /// Guarded lifecycle actions permitted this session
+    /// (`--allow-actions` in live monitor/record; never in replay).
+    /// The `A` key maps to nothing without it.
+    pub allow_actions: bool,
+    /// Action confirmation dialog open: keys route to its two
+    /// buttons (Cancel focused by default) instead of the app.
+    pub confirm_action: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +69,9 @@ pub enum Action {
     ClearFilters,
     OpenFilterMenu,
     ToggleGroupCollapse,
+    /// `A` (only when actions are permitted): open the guarded
+    /// actions menu for the selected container.
+    OpenActions,
     PrevGroup,
     NextGroup,
     /// Space/Right (forward) or Left (backward) in the filter menu.
@@ -119,6 +129,10 @@ pub const HELP_ROWS: &[(&str, &str)] = &[
     ("o / e in logs", "toggle stdout / stderr visibility"),
     ("Space in logs", "freeze/unfreeze the log view"),
     ("a", "show / hide stopped containers"),
+    (
+        "A",
+        "actions for selected container (start/stop/restart; needs --allow-actions)",
+    ),
     ("x", "clear all filters"),
     ("Space", "replay: play / pause"),
     ("Left / Right", "replay: seek -10s / +10s (Shift: 60s)"),
@@ -177,6 +191,27 @@ pub fn action_for(key: KeyEvent, ctx: Context) -> Option<Action> {
             KeyCode::Enter => Some(Action::ScrubJump),
             KeyCode::Char('t') => Some(Action::ToggleScrubber),
             KeyCode::Char('q') => Some(Action::Quit),
+            _ => None,
+        };
+    }
+
+    // Confirmation dialog: only its two buttons are reachable, and
+    // Enter activates whichever is focused — Cancel by default, so a
+    // stray Enter cancels instead of executing.
+    if ctx.confirm_action {
+        return match key.code {
+            KeyCode::Enter => Some(Action::Enter),
+            KeyCode::Right
+            | KeyCode::Down
+            | KeyCode::Char('l')
+            | KeyCode::Char('j')
+            | KeyCode::Char('y') => Some(Action::FilterCycle(true)),
+            KeyCode::Left
+            | KeyCode::Up
+            | KeyCode::Char('h')
+            | KeyCode::Char('k')
+            | KeyCode::Char('n') => Some(Action::FilterCycle(false)),
+            KeyCode::Char('q') => Some(Action::Escape),
             _ => None,
         };
     }
@@ -258,6 +293,9 @@ pub fn action_for(key: KeyEvent, ctx: Context) -> Option<Action> {
         KeyCode::Char('z') => Some(Action::ToggleGroupCollapse),
         KeyCode::Char('[') => Some(Action::PrevGroup),
         KeyCode::Char(']') => Some(Action::NextGroup),
+        // Guarded actions: the key simply does not exist without
+        // --allow-actions in a live session.
+        KeyCode::Char('A') if ctx.allow_actions => Some(Action::OpenActions),
         _ => None,
     }
 }
@@ -273,6 +311,8 @@ mod tests {
         focus: Panel::Containers,
         replay: false,
         scrubber: false,
+        allow_actions: false,
+        confirm_action: false,
     };
     const LOGS: Context = Context {
         focus: Panel::Logs,

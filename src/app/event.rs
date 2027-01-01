@@ -56,6 +56,10 @@ pub enum AppEvent {
     /// (INCIDENT-REPLAY §4). Live mode never produces this event; the
     /// recorder instead observes derived findings through the state.
     Finding(crate::diag::Finding),
+    /// Terminal outcome of one guarded lifecycle action, produced by
+    /// the runtime executor (never by replay/demo paths). The reducer
+    /// turns it into a notice and an audit effect.
+    ActionResult(crate::actions::ActionOutcome),
 }
 
 /// Side effects the reducer requests; executed by the runtime after
@@ -64,6 +68,15 @@ pub enum AppEvent {
 pub enum Effect {
     StartLogs(StreamKey),
     StopLogs(StreamKey),
+    /// Run one confirmed guarded action (re-inspect + exactly one
+    /// mutation call) on a background task; the runtime answers with
+    /// `AppEvent::ActionResult`. Only ever emitted by the reducer
+    /// after `--allow-actions`, a live (non-replay) context, and an
+    /// unexpired confirmation.
+    ExecuteAction(crate::actions::ActionRequest),
+    /// Append one audit record for a terminal action decision
+    /// (done / rejected / failed) to the active recording, if any.
+    ActionAudit(crate::actions::ActionOutcome),
 }
 
 /// Whether the reducer changed anything the user can see, plus effects for

@@ -51,6 +51,22 @@ pub fn render(frame: &mut Frame<'_>, state: &AppState) {
         if let Some(Overlay::Scrubber { pos_ms }) = state.ui.overlay {
             replay::render(frame, area, state, &theme, pos_ms);
         }
+        if let Some(Overlay::Actions { cursor }) = state.ui.overlay {
+            let target = state.containers.selected().map(overlays::actions::target_of);
+            overlays::actions::render_actions(frame, area, cursor, target, &theme);
+        }
+        if let Some(Overlay::ConfirmAction { focus_confirm }) = state.ui.overlay {
+            if let Some(request) = &state.pending_action {
+                overlays::actions::render_confirm(
+                    frame,
+                    area,
+                    request,
+                    focus_confirm,
+                    &state.engine_label,
+                    &theme,
+                );
+            }
+        }
         overlays::notice::render(frame, area, state, &theme);
     }
 

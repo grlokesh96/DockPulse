@@ -1,0 +1,24 @@
+{
+  "Id": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+  "Name": "/db-cache",
+  "Created": "2026-01-01T00:00:00.000000000Z",
+  "Config": {
+    "Image": "postgres:15",
+    "Labels": {"com.docker.compose.project": "data"}
+  },
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "ExitCode": 0,
+    "StartedAt": "2026-01-01T01:00:00.000000000Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "Health": {"Status": "healthy", "FailingStreak": 0}
+  },
+  "RestartCount": 2,
+  "HostConfig": {"Memory": 268435456},
+  "Mounts": []
+}

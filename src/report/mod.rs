@@ -340,6 +340,8 @@ fn replay_settings(base: &Settings, reader: Reader, path: PathBuf) -> Settings {
             speed: Speed::One,
         }),
         demo_speed: None,
+        allow_actions: false,
+        engine: crate::engine::discovery::EngineKind::Auto,
     }
 }
 
@@ -524,6 +526,8 @@ mod tests {
             record_runtime: None,
             replay_runtime: None,
             demo_speed: None,
+            allow_actions: false,
+            engine: crate::engine::discovery::EngineKind::Auto,
         }
     }
 

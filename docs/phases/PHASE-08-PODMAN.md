@@ -17,6 +17,20 @@ two-step flow and an inspect-before-mutate guard. Diagnostics remain non-remedia
 [SECURITY §9](../architecture/SECURITY-ARCHITECTURE.md#9-actions---allow-actions-safety-design) ·
 [COMPATIBILITY-MATRIX §2](../planning/COMPATIBILITY-MATRIX.md#2-engines)
 
+## Implementation status
+
+Implemented on the Phase 08 session branch (PR requested against `main`,
+not merged). `PodmanEngine` over the shared Bollard client + discovery
+(`--engine`, candidate order, no silent fallback); guarded actions in
+`src/actions/` (start/stop/restart only, Cancel-default confirmation,
+inspect-before-mutate, 10 s single attempt, additive `/1` `action`
+audit kind, demo/replay lockout in the reducer). 49 new tests
+(`tests/podman_engine.rs`, `tests/actions_guard.rs`, fixtures under
+`tests/fixtures/podman/`); full suite 511 passed / 1 ignored. No live
+Podman daemon was available in the sandbox, so the manual matrix
+(rootful/rootless/Podman machine) remains unverified — see
+`PROGRESS.md` Phase 08 section.
+
 ## Global Constraints
 
 - Default remains read-only; actions are **unreachable** without `--allow-actions`

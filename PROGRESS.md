@@ -674,6 +674,55 @@ evidence, or execution error (`src/error.rs::Outcome`, one mapping).
   binaries remain unavailable in the sandbox (`cargo check
   --all-targets` clean, zero warnings).
 
+## Phase 08 — Podman support and guarded lifecycle actions
+
+**Implemented.** Podman (rootless/rootful) runs through the existing
+`Engine` trait over the shared Bollard transport (`engine/podman.rs`),
+with `--engine auto|docker|podman` and documented socket discovery
+(`engine/discovery.rs`): explicit `--host`/`DOCKER_HOST` wins outright,
+then `$XDG_RUNTIME_DIR/podman/podman.sock`, then
+`/run/podman/podman.sock`, then an actionable error naming every
+candidate (the manual `podman system connection list` step is
+documented, never parsed). No silent cross-engine fallback. Compat
+differences are isolated in the adapter/DTO layer: libpod state
+spellings normalized, rootless block-I/O absent (renders `-`, never
+zero), health evidence rules shared with Docker. The collector,
+log manager, and action executor all connect through one
+`EngineSource`, so they can never target different engines; the
+collector re-probes on reconnect, so a restarted Podman is picked up
+without an app restart.
+
+Guarded actions (`src/actions/`, ADR-0012): exactly `start`, `stop`,
+`restart` exist — no delete/prune/kill/exec/cp/build/pull anywhere.
+Unreachable without `--allow-actions` (per-invocation flag only, never
+config-persisted; `--read-only` conflicts with it, clap exit 2). `A`
+opens the menu in live monitor/record only; the confirmation dialog
+defaults to Cancel and shows name, full id, image, state, engine
+endpoint, and the exact `POST /containers/{id12}/<op>` call. At
+execution the engine is re-inspected and identity + state must match
+the confirmed snapshot exactly, under a 10 s deadline, with exactly
+one attempt (no retries on timeout/5xx). Outcomes audit into
+recordings as the additive `/1` `action` kind (old readers skip it).
+Demo/replay/check/report cannot execute — gated in the reducer
+(`allow_actions && replay.is_none()`), proven by tests.
+
+- 49 new tests (511 total, 1 ignored live-daemon test): Podman
+  fixture mapping (compat/libpod list + inspect + version), identical
+  CPU/memory math vs Docker fixtures, discovery order + candidate
+  errors, permission remediation, guard matrix (flag absent, cancel
+  default, second-Enter, expired (guard + tick), id mismatch, state
+  drift, disappearance, timeout/500 single-attempt, engine rejection,
+  demo lockout, schema round-trip), CLI conflict exit codes.
+- Known limitations: no live Podman daemon exists in the sandbox, so
+  the manual matrix (rootful/rootless/Podman machine) is **not**
+  verified — compatibility rows stay unverified. Revalidation is not
+  atomic with the mutation call (engine API limitation, documented).
+  The `auto` dialog/audit endpoint label names the first candidate;
+  execution always re-inspects through the actually-connected engine.
+- Release binary 5,505,040 B (~5.25 MiB). fmt/clippy/audit/deny
+  binaries remain unavailable in the sandbox (`cargo check
+  --all-targets` clean, zero warnings).
+
 ---
 
 ## Phase status board
@@ -688,7 +737,7 @@ evidence, or execution error (`src/error.rs::Outcome`, one mapping).
 | 05 Diagnostics | **implemented** | 349 tests, PTY smokes, 4.47 MiB binary; thresholds partly config-defaulted where the PRD is silent (see Phase 05 section); fmt/clippy/audit/deny binaries unavailable in sandbox; PR open, not merged |
 | 06 Record/replay | **implemented** | 401 tests, schema `/1` frozen, 4.83 MiB binary; R-1…R-15 pinned by `tests/record_replay.rs` + `tests/replay_offline.rs`; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 07 Automation | **implemented** | 462 tests, 5.11 MiB binary; exit-code matrix + golden JSON + CSV escaping pinned by `tests/cli_check.rs` + `tests/cli_report.rs`; fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
-| 08 Podman + actions | planned | depends on 03/07 |
+| 08 Podman + actions | **implemented** | 511 tests, 5.25 MiB binary; Podman adapter + guarded actions pinned by `tests/podman_engine.rs` + `tests/actions_guard.rs`; live Podman matrix unverified (no daemon in sandbox); fmt/clippy/audit/deny unavailable in sandbox; PR open, not merged |
 | 09 Performance | planned | depends on 02–07 |
 | 10 Release | planned | depends on all |
 
@@ -702,7 +751,7 @@ evidence, or execution error (`src/error.rs::Outcome`, one mapping).
 | Terminal restore: normal, error, Ctrl+C, SIGINT, panic | verified (Linux x86_64) |
 | Reverse cleanup after partial failure | verified (fake terminal) |
 | Release profile `panic=unwind`, `strip=true` | verified |
-| Binary size < 10 MiB | measured 5.11 MiB (Phase 07) |
+| Binary size < 10 MiB | measured 5.25 MiB (Phase 08) |
 | Interactive dashboard, keymap, themes, ASCII, layout classes | verified (tests + pty smoke) |
 | Offline deterministic demo (replay) | verified (tests) |
 | Host metrics (CPU/mem/swap/disk/network) | verified (Linux x86_64 container; mocked-source tests for gaps/caps/resets) |
@@ -722,8 +771,9 @@ evidence, or execution error (`src/error.rs::Outcome`, one mapping).
    chatty-container log check, `cargo fmt --check`,
    `cargo clippy --locked --all-targets -- -D warnings`,
    `cargo audit --deny warnings`, `cargo deny check`.
-3. Phase 08 (Podman + guarded actions) and Phase 09 (performance
-   gates; `check`/`run_headless` and the `/1` fixtures are its inputs).
+3. Phase 09 (performance gates; `check`/`run_headless` and the `/1`
+   fixtures are its inputs). Phase 08's manual Podman matrix (rootful,
+   rootless, Podman machine) still needs a machine with Podman.
    `tests/fixtures/diag/demo_timeline.json` remains the shared findings
    contract.
 4. Re-run the Ratatui 0.30 spike only if a later phase needs a 0.30 feature.

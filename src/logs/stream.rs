@@ -315,6 +315,9 @@ struct ActiveStream {
 pub struct LogStreamManager {
     engine: Option<Arc<dyn Engine>>,
     endpoint: Option<Result<crate::engine::endpoint::Endpoint, EngineError>>,
+    /// Discovery source (production): connects through the same
+    /// engine-selection path as the collector and action executor.
+    source: Option<crate::engine::discovery::EngineSource>,
     current: Option<ActiveStream>,
     enabled: bool,
 }
@@ -325,6 +328,7 @@ impl LogStreamManager {
         Self {
             engine: None,
             endpoint: None,
+            source: None,
             current: None,
             enabled: false,
         }
@@ -335,18 +339,34 @@ impl LogStreamManager {
         Self {
             engine: Some(engine),
             endpoint: None,
+            source: None,
             current: None,
             enabled: true,
         }
     }
 
-    /// Manager that connects lazily to `endpoint` on first use (production).
+    /// Manager that connects lazily to `endpoint` on first use (tests /
+    /// fixed-endpoint paths).
     pub fn with_endpoint(
         endpoint: Result<crate::engine::endpoint::Endpoint, EngineError>,
     ) -> Self {
         Self {
             engine: None,
             endpoint: Some(endpoint),
+            source: None,
+            current: None,
+            enabled: true,
+        }
+    }
+
+    /// Manager that connects lazily through an engine-selection source
+    /// (production): the same discovery/classification path the
+    /// collector uses, so logs always follow the selected engine.
+    pub fn with_source(source: crate::engine::discovery::EngineSource) -> Self {
+        Self {
+            engine: None,
+            endpoint: None,
+            source: Some(source),
             current: None,
             enabled: true,
         }
@@ -360,8 +380,15 @@ impl LogStreamManager {
         if let Some(engine) = &self.engine {
             return Some(engine.clone());
         }
-        let endpoint = self.endpoint.as_ref()?.clone().ok()?;
-        match crate::engine::docker::connect(&endpoint).await {
+        let connected = if let Some(source) = &self.source {
+            crate::engine::discovery::connect_source(source)
+                .await
+                .map(|(engine, _endpoint)| engine)
+        } else {
+            let endpoint = self.endpoint.as_ref()?.clone().ok()?;
+            crate::engine::docker::connect(&endpoint).await
+        };
+        match connected {
             Ok(engine) => {
                 self.engine = Some(engine.clone());
                 Some(engine)
@@ -418,6 +445,9 @@ impl LogStreamManager {
                         self.stop_current(tx, LogEndReason::Stopped).await;
                     }
                 }
+                // Action effects are executed by the runtime executor,
+                // never by the log manager.
+                Effect::ExecuteAction(_) | Effect::ActionAudit(_) => {}
             }
         }
     }

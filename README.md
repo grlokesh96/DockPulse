@@ -146,6 +146,72 @@ GitHub Actions example:
 (The check step fails on exit 1 — a policy violation — and on exit 2 —
 an environment/usage error — which is exactly the CI gate semantics.)
 
+## Podman
+
+Podman works through the same Docker-compatible API path as Docker —
+no separate engine logic, identical CPU/memory math. Select it with
+`--engine podman`, or let `auto` (the default) find whatever answers:
+
+```bash
+dockpulse --engine podman            # Podman sockets only
+dockpulse --engine docker            # Docker socket only
+dockpulse                            # auto: Docker first, then Podman
+dockpulse --host unix://$XDG_RUNTIME_DIR/podman/podman.sock
+```
+
+Endpoint discovery order (no silent fallback past an explicit value):
+
+1. `--host` / `DOCKER_HOST`, used exactly as given;
+2. `$XDG_RUNTIME_DIR/podman/podman.sock` (rootless Podman);
+3. `/run/podman/podman.sock` (rootful Podman);
+4. otherwise an error listing every candidate tried — run
+   `podman system connection list` to locate a socket (Podman machine)
+   and pass it with `--host`. DockPulse never parses that output.
+
+Notes: rootless Podman reports no block-I/O counters, so those columns
+show `-` (unavailable) rather than a fabricated zero. Permission
+failures on the socket print rootless remediation (group membership or
+the rootless socket path); DockPulse runs unprivileged and never
+suggests `sudo`. If the engine restarts mid-session, the collector
+re-probes and reconnects without an app restart.
+
+## Guarded container actions (opt-in, off by default)
+
+DockPulse is **read-only by default**: monitoring, demo, replay,
+`check`, and `report` only ever send GET requests. Lifecycle actions
+exist behind a flag that must be passed on every invocation:
+
+```bash
+dockpulse --allow-actions   # enables the actions menu in monitor/record
+```
+
+- Press `A` in the containers panel to open the menu for the selected
+  container. Exactly three operations exist: **start**, **stop**,
+  **restart**. Delete/prune/kill/exec/cp/build/pull do not exist and
+  never will (ADR-0012). `--read-only` conflicts with `--allow-actions`.
+- Choosing an op opens a confirmation dialog focused on **Cancel** by
+  default, showing the container name, full id, image, current state,
+  the selected engine endpoint, and the exact API call (e.g.
+  `POST /containers/a1b2c3d4e5f6/restart`). Only a deliberate
+  Tab/arrow move to Confirm plus Enter executes; Esc/q cancel.
+  Confirmations expire after 30 s.
+- Immediately before the call, the container is re-inspected through
+  the engine and its identity and state are compared with what the
+  dialog showed. Any drift — different container, changed state,
+  container gone — aborts **before** anything is sent. (The check is
+  not atomic with the call — the engine API has no compare-and-swap —
+  but any drift observed at check time stops the action cold.)
+- Exactly one attempt is made: timeouts and 5xx responses are never
+  retried (a retried restart is a second restart).
+- Every terminal outcome — done, rejected (cancelled/expired/drift),
+  failed — is written to the recording as an `action` audit line
+  (operation, id12, prior state, endpoint, result, reason code; no
+  credentials or payloads). Older readers skip the line.
+- Demo mode, replay playback, `check`, and `report` can never execute
+  actions, enforced in the reducer — not just hidden in the UI.
+  `--allow-actions` is per-invocation only; it is never read from a
+  config file.
+
 ## Configuration
 
 Settings resolve once at startup, highest precedence first: command-line
@@ -224,17 +290,18 @@ lifecycle decisions.
 
 ## Current scope
 
-Phases 00–05: terminal lifecycle, the interactive dashboard with the offline
-demo, real host resource monitoring, read-only Docker engine monitoring,
-secure bounded container logs, the TOML+env configuration system, and
-evidence-based diagnostics (D001–D010). Unsupported metrics render as `-`,
-never as fabricated zeros. Recording belongs to a later phase. No workload
-mutations are performed.
+Phases 00–08: terminal lifecycle, the interactive dashboard with the offline
+demo, real host resource monitoring, read-only Docker/Podman engine
+monitoring, secure bounded container logs, the TOML+env configuration
+system, evidence-based diagnostics (D001–D010), incident recording/replay,
+headless `check`/`report` automation, and opt-in guarded lifecycle actions
+(`--allow-actions`; see above). Unsupported metrics render as `-`, never as
+fabricated zeros. By default no workload mutations are performed.
 
 ## Documentation
 
 The architecture and phase-by-phase implementation plan are complete; phases
-00–05 are implemented (see `PROGRESS.md` for what is verified per platform).
+00–08 are implemented (see `PROGRESS.md` for what is verified per platform).
 
 | Start here | Contents |
 |------------|----------|

@@ -336,6 +336,8 @@ mod tests {
             record_runtime: None,
             replay_runtime: None,
             demo_speed: None,
+            allow_actions: false,
+            engine: crate::engine::discovery::EngineKind::Auto,
         })
     }
 

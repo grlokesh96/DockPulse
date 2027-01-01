@@ -7,11 +7,13 @@
 //! are length-bounded here and sanitized again by the reducer, and numeric
 //! counters are treated as hostile until derivation proves otherwise.
 
+pub mod discovery;
 pub mod docker;
 pub mod dto;
 pub mod endpoint;
 pub mod health;
 pub mod mock;
+pub mod podman;
 pub mod stats;
 
 use std::{
@@ -31,8 +33,12 @@ use crate::{
 pub type EngineFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, EngineError>> + Send + 'a>>;
 
-/// Read-only container engine. Implementations must never mutate the daemon:
-/// no create/start/stop/delete/exec/pull operations exist on this trait.
+/// Container engine. Monitoring is read-only by default: the three
+/// lifecycle methods at the bottom exist only behind the guarded
+/// action flow (`crate::actions`), default to `Unsupported`, and are
+/// unreachable without `--allow-actions` plus confirmation. No
+/// create/delete/prune/kill/exec/cp/build/pull operations exist on
+/// this trait, by design (ADR-0012).
 pub trait Engine: Send + Sync {
     /// Liveness probe plus version negotiation (`/_ping` then `/version`).
     fn ping(&self) -> EngineFuture<'_, EngineInfo>;
@@ -70,6 +76,30 @@ pub trait Engine: Send + Sync {
     fn logs_stream<'a>(&'a self, id: &'a ContainerId, tail: usize) -> LogStream<'a> {
         let _ = (id, tail);
         Box::pin(futures_util::stream::empty())
+    }
+
+    /// Starts a stopped container (`POST /containers/{id}/start`).
+    /// Default: unsupported. Only the guarded action flow may call
+    /// the real implementations (see `crate::actions`); this default
+    /// means no engine can ever mutate state by oversight.
+    fn start_container<'a>(&'a self, _id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(std::future::ready(Err(EngineError::Unsupported(
+            "start is not available on this engine".into(),
+        ))))
+    }
+
+    /// Stops a container (`POST /containers/{id}/stop`).
+    fn stop_container<'a>(&'a self, _id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(std::future::ready(Err(EngineError::Unsupported(
+            "stop is not available on this engine".into(),
+        ))))
+    }
+
+    /// Restarts a container (`POST /containers/{id}/restart`).
+    fn restart_container<'a>(&'a self, _id: &'a ContainerId) -> EngineFuture<'a, ()> {
+        Box::pin(std::future::ready(Err(EngineError::Unsupported(
+            "restart is not available on this engine".into(),
+        ))))
     }
 }
 
@@ -115,6 +145,9 @@ pub enum EngineError {
     Incompatible(String),
     /// The daemon response could not be interpreted (malformed payload).
     InvalidResponse(String),
+    /// The operation is not available on this engine (e.g. a lifecycle
+    /// action on an engine without action support).
+    Unsupported(String),
 }
 
 impl EngineError {
@@ -126,7 +159,7 @@ impl EngineError {
                 true
             }
             Self::Api { status, .. } => *status == 0 || *status >= 500 || *status == 401 || *status == 403,
-            Self::NotFound(_) | Self::InvalidResponse(_) => false,
+            Self::NotFound(_) | Self::InvalidResponse(_) | Self::Unsupported(_) => false,
         }
     }
 
@@ -144,6 +177,7 @@ impl EngineError {
             }
             Self::Incompatible(msg) => format!("engine incompatible: {msg}"),
             Self::InvalidResponse(msg) => format!("malformed engine response: {msg}"),
+            Self::Unsupported(msg) => format!("not supported by this engine: {msg}"),
         }
     }
 }
@@ -162,6 +196,9 @@ pub struct EngineInfo {
     pub server_version: Option<String>,
     pub api_version: Option<String>,
     pub os_type: Option<String>,
+    /// True when the daemon identified itself as Podman (compat
+    /// `Components` entry or a libpod version field).
+    pub is_podman: bool,
 }
 
 /// Explicit connection state shown in the dashboard. `Degraded` means the
@@ -288,6 +325,14 @@ pub fn parse_container_state(raw: &str) -> ContainerState {
         "removing" => ContainerState::Removing,
         _ => ContainerState::Unknown,
     }
+}
+
+/// Maps a Docker-API `State.Status` string (also used by the Podman
+/// compat API, which mirrors the same vocabulary). Podman's libpod
+/// `State` strings (`"configured"`, `"paused"`, …) are mapped by
+/// `engine::podman` before deferring here.
+pub fn parse_docker_state(raw: &str) -> ContainerState {
+    parse_container_state(raw)
 }
 
 /// Parses a Docker health string. Missing/empty/unrecognised means the

@@ -1,6 +1,7 @@
 //! The reducer. `update` is the only place that mutates `AppState`, and it never
 //! performs I/O or awaits. Producers only send `AppEvent`s.
 
+pub mod actions;
 pub mod containers;
 pub mod engine;
 pub mod logs;
@@ -78,6 +79,7 @@ pub fn update(state: &mut AppState, event: AppEvent) -> Changed {
             state.diag.ingest_recorded(finding);
             Changed::REDRAW
         }
+        AppEvent::ActionResult(outcome) => actions::apply_action_result(state, outcome),
         AppEvent::Shutdown => {
             state.quit = true;
             Changed::NONE
@@ -101,6 +103,8 @@ pub(crate) fn context(state: &AppState) -> Context {
         focus: state.ui.focus,
         replay: state.replay.is_some(),
         scrubber: matches!(state.ui.overlay, Some(Overlay::Scrubber { .. })),
+        allow_actions: actions::actions_allowed(state),
+        confirm_action: matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })),
     }
 }
 
@@ -112,7 +116,9 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
             Changed::NONE
         }
         Action::Quit => {
-            if state.ui.overlay.is_some() {
+            if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })) {
+                actions::cancel_pending(state, "cancelled", "action cancelled")
+            } else if state.ui.overlay.is_some() {
                 state.ui.overlay = None;
                 Changed::REDRAW
             } else {
@@ -120,10 +126,29 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
                 Changed::NONE
             }
         }
-        Action::Escape => escape(state),
+        Action::Escape => {
+            if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })) {
+                actions::cancel_pending(state, "cancelled", "action cancelled")
+            } else {
+                escape(state)
+            }
+        }
         Action::Help => overlays::toggle_help(state),
-        Action::FocusNext => ui::focus(state, state.ui.focus.next()),
-        Action::FocusPrev => ui::focus(state, state.ui.focus.prev()),
+        Action::FocusNext => {
+            if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })) {
+                actions::confirm_nav(state, Action::Down)
+            } else {
+                ui::focus(state, state.ui.focus.next())
+            }
+        }
+        Action::FocusPrev => {
+            if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })) {
+                actions::confirm_nav(state, Action::Down)
+            } else {
+                ui::focus(state, state.ui.focus.prev())
+            }
+        }
+        Action::OpenActions => actions::open_actions(state),
         Action::FocusDetails => ui::focus(state, Panel::Details),
         Action::FocusLogs => ui::focus(state, Panel::Logs),
         Action::FocusDiagnostics => ui::focus(state, Panel::Diagnostics),
@@ -137,6 +162,10 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
                 logs::submit_search(state)
             } else if matches!(state.ui.overlay, Some(Overlay::Filter { .. })) {
                 containers::apply_filter_menu(state)
+            } else if matches!(state.ui.overlay, Some(Overlay::Actions { .. })) {
+                actions::choose_action(state)
+            } else if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })) {
+                actions::confirm_activate(state)
             } else if state.ui.overlay.is_some() {
                 Changed::NONE
             } else if state.ui.filter_input.is_some() {
@@ -186,7 +215,13 @@ fn dispatch(state: &mut AppState, action: Action) -> Changed {
         Action::ToggleGroupCollapse => containers::toggle_group_collapse(state),
         Action::PrevGroup => containers::prev_group(state),
         Action::NextGroup => containers::next_group(state),
-        Action::FilterCycle(forward) => containers::filter_menu_cycle(state, forward),
+        Action::FilterCycle(forward) => {
+            if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })) {
+                actions::confirm_nav(state, Action::Down)
+            } else {
+                containers::filter_menu_cycle(state, forward)
+            }
+        }
         Action::SeekBy(ms) => ui::seek_by(state, ms),
         Action::SeekStart => ui::seek_edge(state, false),
         Action::SeekEnd => ui::seek_edge(state, true),
@@ -224,6 +259,12 @@ fn navigate(state: &mut AppState, action: Action) -> Changed {
     if matches!(state.ui.overlay, Some(Overlay::Filter { .. })) {
         return containers::filter_menu_nav(state, action);
     }
+    if matches!(state.ui.overlay, Some(Overlay::Actions { .. })) {
+        return actions::actions_nav(state, action);
+    }
+    if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })) {
+        return actions::confirm_nav(state, action);
+    }
     if matches!(action, Action::Top | Action::Bottom) && state.replay.is_some() {
         return ui::seek_edge(state, action == Action::Bottom);
     }
@@ -248,8 +289,15 @@ fn tick(state: &mut AppState, now: u64) -> Changed {
 
     redraw |= stale_host_notice(state, now);
     redraw |= stale_engine_notice(state, now);
-    let (played, effects) = playback_tick(state, dt);
+    let (played, mut effects) = playback_tick(state, dt);
     redraw |= played;
+    // An open action confirmation whose window has passed expires
+    // here (and is audited) even without further key input.
+    let expired_effects = actions::expire_stale_confirmation(state);
+    if !expired_effects.is_empty() {
+        effects.extend(expired_effects);
+        redraw = true;
+    }
     redraw |= recording_tick(state);
     // Diagnostics evaluate every fifth tick (and immediately on lifecycle
     // events, in `apply_engine_events`).
@@ -571,8 +619,11 @@ pub(crate) fn apply_record_event(
         clock.set(env.t_ms, base_unix_ms.saturating_add(env.t_ms));
     }
     match &env.event {
+        // Action audit lines are historical facts about a live
+        // session; replaying them never executes anything.
         RecordEvent::Header(_)
         | RecordEvent::Dropped(_)
+        | RecordEvent::Action(_)
         | RecordEvent::End(_) => Changed::NONE,
         RecordEvent::HostMetric(body) => {
             let sample = host_sample_from(body, env.t_ms);

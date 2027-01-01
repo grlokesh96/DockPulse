@@ -1,0 +1,26 @@
+[
+  {
+    "Id": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "Names": ["/db-cache"],
+    "Image": "postgres:15",
+    "ImageID": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "Command": "postgres",
+    "Created": 1767225600,
+    "State": "running",
+    "Status": "Up 2 hours (healthy)",
+    "Ports": [{"PrivatePort": 5432, "PublicPort": 5432, "Type": "tcp"}],
+    "Labels": {"com.docker.compose.project": "data"}
+  },
+  {
+    "Id": "b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3",
+    "Names": ["/worker"],
+    "Image": "quay.io/example/worker:latest",
+    "ImageID": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "Command": "run",
+    "Created": 1767225600,
+    "State": "exited",
+    "Status": "Exited (0) 3 days ago",
+    "Ports": [],
+    "Labels": {}
+  }
+]

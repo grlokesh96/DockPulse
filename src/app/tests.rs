@@ -38,6 +38,8 @@ fn settings(mode: Mode) -> Settings {
         record_runtime: None,
         replay_runtime: None,
         demo_speed: None,
+        allow_actions: false,
+        engine: crate::engine::discovery::EngineKind::Auto,
     }
 }
 
@@ -297,6 +299,8 @@ async fn loop_exits_on_shutdown_and_draws_the_first_frame() {
         mpsc::channel(1).1,
         mpsc::channel(1).0,
         &mut LogStreamManager::disabled(),
+        mpsc::channel(1).0,
+        None,
         clock.clone(),
         &interrupt,
         |_| {
@@ -335,6 +339,8 @@ async fn loop_drains_input_then_draws_once() {
         mpsc::channel(1).1,
         mpsc::channel(1).0,
         &mut LogStreamManager::disabled(),
+        mpsc::channel(1).0,
+        None,
         clock.clone(),
         &interrupt,
         |_| {
@@ -366,6 +372,8 @@ async fn interrupt_flag_stops_the_loop_on_the_next_tick() {
         mpsc::channel(1).1,
         mpsc::channel(1).0,
         &mut LogStreamManager::disabled(),
+        mpsc::channel(1).0,
+        None,
         clock.clone(),
         &interrupt,
         |_| Ok(()),
@@ -391,6 +399,8 @@ async fn closed_input_channel_ends_the_session() {
         mpsc::channel(1).1,
         mpsc::channel(1).0,
         &mut LogStreamManager::disabled(),
+        mpsc::channel(1).0,
+        None,
         clock.clone(),
         &interrupt,
         |_| Ok(()),
