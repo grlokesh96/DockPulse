@@ -20,7 +20,11 @@ use dockpulse::{
 };
 
 fn main() -> ExitCode {
+    // Startup-timing marks (PERFORMANCE-BUDGET §1/§3): process start is
+    // the earliest honest origin available to us.
+    dockpulse::app::note_process_start();
     let cli = Cli::parse();
+    dockpulse::app::set_startup_timing(cli.print_startup_timing);
 
     // `demo --record <file>` dumps the deterministic scenario and exits:
     // no config, no TTY, no UI. Path problems exit 2.

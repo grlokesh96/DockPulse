@@ -37,9 +37,45 @@ toml = { version = "=1.2.3", default-features = false, features = ["parse", "ser
 [dev-dependencies]
 tokio = { version = "=1.50.0", default-features = false, features = ["macros", "rt", "sync", "time", "test-util"] }
 
+# Phase 09 micro-benches: std-only timing harnesses (Criterion is not
+# fetchable in the offline sandbox; see PERFORMANCE-RESULTS.md).
+[[bench]]
+name = "stats_derive"
+harness = false
+
+[[bench]]
+name = "ring_push"
+harness = false
+
+[[bench]]
+name = "log_sanitize"
+harness = false
+
+[[bench]]
+name = "render_frame"
+harness = false
+
+[[bench]]
+name = "record_serialize"
+harness = false
+
+[[bench]]
+name = "replay_read"
+harness = false
+
+[[bench]]
+name = "diag_eval"
+harness = false
+
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "=0.3.18", default-features = false }
 
 [profile.release]
 panic = "unwind"
 strip = true
+# Phase 09 (ADR-0011): smallest binary with no >5% hot-bench regression
+# in the sandbox profile matrix (see PERFORMANCE-RESULTS.md):
+# codegen-units=1 gave -16% size at parity on gated benches;
+# opt-level="s" shrank less and regressed render/replay >35%;
+# lto="thin" saved ~3 KiB (neutral, not adopted).
+codegen-units = 1

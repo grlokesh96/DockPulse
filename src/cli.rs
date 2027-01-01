@@ -297,6 +297,13 @@ pub struct Cli {
     /// check, or report modes.
     #[arg(long, global = true, conflicts_with = "read_only")]
     pub allow_actions: bool,
+
+    /// Print startup timing breakdown to stderr (process start,
+    /// terminal ready, first engine inventory, first frame). For
+    /// benchmark harnesses; machine-consumed formats keep stdout
+    /// clean because this never writes there.
+    #[arg(long, global = true)]
+    pub print_startup_timing: bool,
 }
 
 #[derive(Clone, Debug, Subcommand)]

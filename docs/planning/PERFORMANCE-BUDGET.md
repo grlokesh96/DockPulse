@@ -159,7 +159,20 @@ re-checks it.
 | Thin LTO + `codegen-units = 1` | compile time | smaller binary | CI-only release builds; drop cgu before LTO if builds exceed 10 min |
 | No custom allocator | fragmentation risk | avoids size and a dependency | soak test; revisit only with evidence |
 
-## 9. What will *not* be claimed
+## 9. Phase 09 published results (2027-01-01)
+
+Measured sandbox results, the profile-matrix decision
+(`codegen-units = 1` adopted; `opt-level="s"` and thin LTO rejected
+with evidence), the one bottleneck found and fixed (diagnostics
+tracker-cap eviction churn), soak status, and limitations are
+recorded in [`PERFORMANCE-RESULTS.md`](PERFORMANCE-RESULTS.md).
+Targets in §1/§4 are unchanged by publication. Two items are carried
+forward explicitly rather than closed: the full 2 h soak trace
+(§6 of the results doc) and the `trackers_max` default-vs-W3 sizing
+question (results §7). Baselines live in `benches/baselines/micro.txt`;
+harnesses in `benches/`, `examples/perf_scale.rs`, and `scripts/`.
+
+## 10. What will *not* be claimed
 
 - No comparison against htop/btop/ctop/lazydocker/Glances startup, RSS, or CPU.
   We did not measure them; secondary blog comparisons exist but are not our data.

@@ -1,6 +1,8 @@
 # ADR-0011: Performance and release-optimisation strategy
 
-Requested identifier: ADR-010 · Status: **provisional** (Phase 09 decides values)
+Requested identifier: ADR-010 · Status: **decided in Phase 09** (sandbox
+matrix; see the outcome note at the end and
+[PERFORMANCE-RESULTS.md](../planning/PERFORMANCE-RESULTS.md) §4)
 
 ## Context
 
@@ -77,3 +79,15 @@ Phase 00 — a broken terminal is worse than 200 KiB.
 - Phase 00 `[measured]` binary size and `[verified]` panic/cleanup behaviour.
 - Phase 09: full matrix + soak + profile; acceptance numbers recorded in
   PERFORMANCE-BUDGET.md with hardware, OS, and method.
+
+## Phase 09 outcome (2027-01-01, sandbox)
+
+Matrix measured (details in PERFORMANCE-RESULTS.md §4): default
+5,522,528 B; +thin LTO 5,519,208 B (−3 KiB, neutral — not adopted);
+`opt-level="s"` 4,768,464 B but render +58 % / replay +39 % (rejected
+per the selection rule); `codegen-units=1` 4,619,816 B (−16.4 %) at
+parity on gated benches across 3× repeated medians (**adopted**).
+`panic="unwind"` + `strip=true` unchanged; terminal-restoration suite
+re-run green under the adopted profile. Regression gate implemented
+in `scripts/bench.sh` (>10 % median, 100 ns noise floor; baselines in
+`benches/baselines/micro.txt`).
