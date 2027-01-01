@@ -16,8 +16,8 @@ use crate::{
     app::state::ContainerId,
     clock::TickMs,
     engine::{
-        stats::{derive, next_prev, PrevSample},
         ContainerStatUpdate, Engine, EngineError,
+        stats::{PrevSample, derive, next_prev},
     },
 };
 

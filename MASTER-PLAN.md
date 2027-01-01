@@ -1,5 +1,13 @@
 # DockPulse — Master Plan
 
+> **Status update (Phase 10, v1.0.0 release candidate):** Phases 00–09 are
+> implemented (see `PROGRESS.md` for per-phase verification and
+> `docs/planning/RELEASE-AUDIT.md` for the release audit, including what
+> remains unverified live). CI, dependency audit policy, SBOM and the
+> approval-gated release workflow are implemented on
+> `release/phase-10-v1.0.0`. The production v1.0.0 release has not been
+> published. Tables below are the original plan and are retained as-is.
+
 Entry point for every planning document in this repository. Read this page, then
 follow the links.
 

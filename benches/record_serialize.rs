@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use dockpulse::record::schema::{to_line, ContainerStatBody, LifecycleBody, RecordEvent};
+use dockpulse::record::schema::{ContainerStatBody, LifecycleBody, RecordEvent, to_line};
 
 fn bench(name: &str, events: &[RecordEvent], iterations: usize) {
     let mut acc = 0usize;

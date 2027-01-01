@@ -105,7 +105,11 @@ Runtime overhead · Maintenance · Cross-platform · Security · Phase**.
 
 ### 2.4 `tokio` 1.50.0 (add in Phase 01, pinned `=1.50.0`) — see [ADR-0005](../adr/0005-async-runtime-selection.md)
 
-- **Version**: `=1.50.0` `[verified]` in `Cargo.lock`, with `tokio-macros` 2.6.1 and
+- **Phase 10 update**: pin bumped `=1.50.0` → `=1.55.1` (tokio-macros 2.7.2)
+  to clear RUSTSEC-2026-0386 (unsound `AsyncFd` in 1.50.0, found by
+  `cargo audit`); same feature set (`macros,rt,sync,time`), full suite
+  re-run green. See `RELEASE-AUDIT.md` finding 7.
+- **Version**: `=1.50.0` originally `[verified]` in `Cargo.lock`, with `tokio-macros` 2.6.1 and
   `pin-project-lite` 0.2.19. Upstream latest (1.54.2) was **not** used: its
   `tokio-macros ~2.7` could not be vendored in the verification environment. This is
   a sandbox constraint, not a technical defect; move to 1.54.x when the vendor set

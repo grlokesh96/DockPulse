@@ -34,8 +34,6 @@ fn bench(capacity: usize, iterations: usize) -> (u64, u64) {
 fn main() {
     for capacity in [60usize, 600] {
         let (median, p95) = bench(capacity, 100_000);
-        println!(
-            "BENCH ring_push median_ns={median} p95_ns={p95} n={capacity} unit=ns_per_push"
-        );
+        println!("BENCH ring_push median_ns={median} p95_ns={p95} n={capacity} unit=ns_per_push");
     }
 }

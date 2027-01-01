@@ -10,9 +10,9 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    env::env_layer,
-    file::{discover_layers, FileConfig},
     Config, ConfigError, DiagConfig, RecordConfig, ThemeChoice, Warning,
+    env::env_layer,
+    file::{FileConfig, discover_layers},
 };
 use crate::logs::LogLimits;
 
@@ -163,13 +163,7 @@ fn limit_value(
             reason: "must be at least 1".to_owned(),
         });
     }
-    Ok(clamp(
-        picked.unwrap_or(default),
-        1,
-        max,
-        field,
-        warnings,
-    ))
+    Ok(clamp(picked.unwrap_or(default), 1, max, field, warnings))
 }
 
 /// Resolves the full configuration. `home` is the fallback base for the
@@ -213,11 +207,8 @@ pub fn resolve(
         "history_samples",
         &mut warnings,
     );
-    let theme = pick(&layers, |l| l.theme)
-        .unwrap_or_default()
-        .resolve(env);
-    let ascii = pick(&layers, |l| l.ascii).unwrap_or(defaults.ascii)
-        || env_ascii_fallback(env);
+    let theme = pick(&layers, |l| l.theme).unwrap_or_default().resolve(env);
+    let ascii = pick(&layers, |l| l.ascii).unwrap_or(defaults.ascii) || env_ascii_fallback(env);
     let alt_screen = pick(&layers, |l| l.alt_screen).unwrap_or(defaults.alt_screen);
     let mouse = pick(&layers, |l| l.mouse).unwrap_or(defaults.mouse);
 
@@ -225,8 +216,7 @@ pub fn resolve(
     if let Some(raw) = &host {
         crate::engine::endpoint::Endpoint::parse(raw).map_err(|_| ConfigError::Validation {
             field: "host".to_owned(),
-            reason: "invalid endpoint (expected unix://, tcp://, http:// or npipe://)"
-                .to_owned(),
+            reason: "invalid endpoint (expected unix://, tcp://, http:// or npipe://)".to_owned(),
         })?;
     }
 
@@ -345,7 +335,10 @@ pub fn resolve(
             &mut warnings,
         ),
         max_bytes: limit_value(
-            pick(&layers, |l| l.record_max_bytes.map(|v| usize::try_from(v).unwrap_or(usize::MAX))),
+            pick(&layers, |l| {
+                l.record_max_bytes
+                    .map(|v| usize::try_from(v).unwrap_or(usize::MAX))
+            }),
             usize::try_from(defaults.record.max_bytes).unwrap_or(usize::MAX),
             1024 * 1024 * 1024,
             "record.max_bytes",
@@ -413,7 +406,12 @@ mod tests {
     }
 
     fn env_with(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
-        move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
+        move |key| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_owned())
+        }
     }
 
     fn resolve_with(flags: &FlagOverrides, env: &dyn Fn(&str) -> Option<String>) -> Config {
@@ -452,11 +450,18 @@ mod tests {
     #[test]
     fn out_of_range_is_clamped_with_warning() {
         let env = env_with(&[("DOCKPULSE_REFRESH", "50")]);
-        let (cfg, warnings) =
-            resolve(&FlagOverrides::default(), &env, Path::new("/nonexistent-cwd-xyz"), None)
-                .expect("resolve");
+        let (cfg, warnings) = resolve(
+            &FlagOverrides::default(),
+            &env,
+            Path::new("/nonexistent-cwd-xyz"),
+            None,
+        )
+        .expect("resolve");
         assert_eq!(cfg.refresh_ms, 250);
-        assert!(warnings.iter().any(|w| w.field == "refresh_ms"), "{warnings:?}");
+        assert!(
+            warnings.iter().any(|w| w.field == "refresh_ms"),
+            "{warnings:?}"
+        );
     }
 
     #[test]

@@ -160,29 +160,29 @@ impl<T: TerminalOps> TerminalGuard<T> {
         let mut errors = Vec::new();
 
         // Restore in reverse order, attempting every step even after a failure.
-        if self.cursor_hidden {
-            if let Err(error) = self.ops.show_cursor() {
-                errors.push(error.context("could not restore cursor").to_string());
-            }
+        if self.cursor_hidden
+            && let Err(error) = self.ops.show_cursor()
+        {
+            errors.push(error.context("could not restore cursor").to_string());
         }
-        if self.mouse_capture {
-            if let Err(error) = self.ops.disable_mouse_capture() {
-                errors.push(error.context("could not disable mouse capture").to_string());
-            }
+        if self.mouse_capture
+            && let Err(error) = self.ops.disable_mouse_capture()
+        {
+            errors.push(error.context("could not disable mouse capture").to_string());
         }
-        if self.alternate_screen {
-            if let Err(error) = self.ops.leave_alternate_screen() {
-                errors.push(
-                    error
-                        .context("could not leave alternate screen")
-                        .to_string(),
-                );
-            }
+        if self.alternate_screen
+            && let Err(error) = self.ops.leave_alternate_screen()
+        {
+            errors.push(
+                error
+                    .context("could not leave alternate screen")
+                    .to_string(),
+            );
         }
-        if self.raw_mode {
-            if let Err(error) = self.ops.disable_raw_mode() {
-                errors.push(error.context("could not disable raw mode").to_string());
-            }
+        if self.raw_mode
+            && let Err(error) = self.ops.disable_raw_mode()
+        {
+            errors.push(error.context("could not disable raw mode").to_string());
         }
 
         if errors.is_empty() {

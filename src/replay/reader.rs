@@ -14,7 +14,7 @@
 use std::{
     fmt,
     fs::File,
-    io::{self, BufReader, BufRead, Seek, SeekFrom},
+    io::{self, BufRead, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -36,7 +36,9 @@ pub enum ReplayError {
     /// First line missing, unparseable, not UTF-8, or not a header.
     BadHeader(String),
     /// Header names a schema this build does not read.
-    UnsupportedVersion { schema: String },
+    UnsupportedVersion {
+        schema: String,
+    },
     /// A line in the middle of the file failed validation. Fatal.
     CorruptLine {
         line: u64,
@@ -45,7 +47,9 @@ pub enum ReplayError {
     },
     /// The file ends mid-line (no `end` line either). Retained for API
     /// completeness; streaming surfaces this as `truncated` instead.
-    TruncatedTail { line: u64 },
+    TruncatedTail {
+        line: u64,
+    },
 }
 
 impl fmt::Display for ReplayError {
@@ -61,7 +65,10 @@ impl fmt::Display for ReplayError {
                 line,
                 offset,
                 message,
-            } => write!(f, "corrupt recording at line {line} (byte {offset}): {message}"),
+            } => write!(
+                f,
+                "corrupt recording at line {line} (byte {offset}): {message}"
+            ),
             Self::TruncatedTail { line } => write!(f, "recording truncated at line {line}"),
         }
     }
@@ -207,9 +214,8 @@ impl Reader {
                 ));
             }
             LineRead::Line(bytes, had_newline) => {
-                let line = String::from_utf8(bytes).map_err(|_| {
-                    ReplayError::BadHeader("header line is not UTF-8".to_owned())
-                })?;
+                let line = String::from_utf8(bytes)
+                    .map_err(|_| ReplayError::BadHeader("header line is not UTF-8".to_owned()))?;
                 let len = line.len() as u64 + u64::from(had_newline);
                 match schema::parse_line(&line) {
                     Ok(env) => match env.event {
@@ -305,13 +311,15 @@ impl Reader {
             // Envelope-level accounting shared by known/unknown kinds.
             let (seq, t_ms, parse_result) = match schema::parse_line(&line) {
                 Ok(env) => (env.seq, env.t_ms, Ok(env.event)),
-                Err(ParseError::UnknownKind { seq, t_ms, .. }) => {
-                    (seq, t_ms, Err(ParseError::UnknownKind {
+                Err(ParseError::UnknownKind { seq, t_ms, .. }) => (
+                    seq,
+                    t_ms,
+                    Err(ParseError::UnknownKind {
                         kind: "unknown".to_owned(),
                         seq,
                         t_ms,
-                    }))
-                }
+                    }),
+                ),
                 Err(e) => {
                     if is_tail {
                         tail_truncated = true;
@@ -424,7 +432,8 @@ impl Reader {
         let final_last_seq = last_seq;
 
         // Rewind streaming to the first data line.
-        br.seek(SeekFrom::Start(header_len)).map_err(ReplayError::Io)?;
+        br.seek(SeekFrom::Start(header_len))
+            .map_err(ReplayError::Io)?;
 
         Ok(Self {
             path: path.to_path_buf(),
@@ -634,7 +643,7 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::record::{schema, RecordEvent};
+    use crate::record::{RecordEvent, schema};
     use std::io::Write as _;
 
     fn write_file(name: &str, lines: &[String]) -> PathBuf {
@@ -700,7 +709,12 @@ mod tests {
     fn clean_file_opens_with_metadata() {
         let path = write_file(
             "clean.jsonl",
-            &[header_line(), host_line(2, 0), host_line(3, 100), end_line(4, 100)],
+            &[
+                header_line(),
+                host_line(2, 0),
+                host_line(3, 100),
+                end_line(4, 100),
+            ],
         );
         let r = Reader::open(&path).unwrap();
         assert!(!r.truncated());
@@ -724,8 +738,7 @@ mod tests {
             &[
                 header_line(),
                 host_line(2, 0),
-                "{\"v\":1,\"seq\":3,\"t_ms\":100,\"kind\":\"host_metric\","
-                    .to_owned(),
+                "{\"v\":1,\"seq\":3,\"t_ms\":100,\"kind\":\"host_metric\",".to_owned(),
                 host_line(4, 200),
                 end_line(5, 200),
             ],
@@ -767,13 +780,15 @@ mod tests {
     #[test]
     fn garbage_first_line_is_bad_header() {
         let path = write_file("garbage.jsonl", &["not json at all".to_owned()]);
-        assert!(matches!(Reader::open(&path), Err(ReplayError::BadHeader(_))));
+        assert!(matches!(
+            Reader::open(&path),
+            Err(ReplayError::BadHeader(_))
+        ));
     }
 
     #[test]
     fn seq_gap_and_unknown_kind_are_counted() {
-        let unknown =
-            r#"{"v":1,"seq":3,"t_ms":100,"kind":"from_the_future","x":1}"#.to_owned();
+        let unknown = r#"{"v":1,"seq":3,"t_ms":100,"kind":"from_the_future","x":1}"#.to_owned();
         let path = write_file(
             "gaps.jsonl",
             &[
@@ -812,7 +827,12 @@ mod tests {
     fn streaming_yields_envelopes_then_none() {
         let path = write_file(
             "stream.jsonl",
-            &[header_line(), host_line(2, 0), host_line(3, 100), end_line(4, 100)],
+            &[
+                header_line(),
+                host_line(2, 0),
+                host_line(3, 100),
+                end_line(4, 100),
+            ],
         );
         let mut r = Reader::open(&path).unwrap();
         let mut seen = Vec::new();

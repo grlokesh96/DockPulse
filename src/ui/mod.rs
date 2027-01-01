@@ -52,20 +52,23 @@ pub fn render(frame: &mut Frame<'_>, state: &AppState) {
             replay::render(frame, area, state, &theme, pos_ms);
         }
         if let Some(Overlay::Actions { cursor }) = state.ui.overlay {
-            let target = state.containers.selected().map(overlays::actions::target_of);
+            let target = state
+                .containers
+                .selected()
+                .map(overlays::actions::target_of);
             overlays::actions::render_actions(frame, area, cursor, target, &theme);
         }
-        if let Some(Overlay::ConfirmAction { focus_confirm }) = state.ui.overlay {
-            if let Some(request) = &state.pending_action {
-                overlays::actions::render_confirm(
-                    frame,
-                    area,
-                    request,
-                    focus_confirm,
-                    &state.engine_label,
-                    &theme,
-                );
-            }
+        if let Some(Overlay::ConfirmAction { focus_confirm }) = state.ui.overlay
+            && let Some(request) = &state.pending_action
+        {
+            overlays::actions::render_confirm(
+                frame,
+                area,
+                request,
+                focus_confirm,
+                &state.engine_label,
+                &theme,
+            );
         }
         overlays::notice::render(frame, area, state, &theme);
     }
@@ -140,10 +143,10 @@ fn too_small(frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
 fn ascii_fallback(buffer: &mut Buffer, area: Rect) {
     for y in area.y..area.y.saturating_add(area.height) {
         for x in area.x..area.x.saturating_add(area.width) {
-            if let Some(cell) = buffer.cell_mut((x, y)) {
-                if !cell.symbol().is_ascii() {
-                    cell.set_symbol("?");
-                }
+            if let Some(cell) = buffer.cell_mut((x, y))
+                && !cell.symbol().is_ascii()
+            {
+                cell.set_symbol("?");
             }
         }
     }

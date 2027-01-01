@@ -13,9 +13,9 @@ use std::{
 };
 
 pub use schema::{
-    ContainerStatBody, DroppedBody, EndBody, FindingBody, HeaderBody, HeaderHost,
-    HeaderOptions, HostMetricBody, InventoryBody, InventoryContainer, LifecycleBody, LogBody,
-    ParseError, RecordEnvelope, RecordEvent,
+    ContainerStatBody, DroppedBody, EndBody, FindingBody, HeaderBody, HeaderHost, HeaderOptions,
+    HostMetricBody, InventoryBody, InventoryContainer, LifecycleBody, LogBody, ParseError,
+    RecordEnvelope, RecordEvent,
 };
 pub use writer::{
     EventSink, FileSink, FinaliseReason, RecordStart, RecordStats, Recorder, StdoutSink,
@@ -37,7 +37,9 @@ impl OpenError {
         let shown = path.display();
         match self {
             Self::ForbiddenPath => {
-                format!("refusing to record to {shown}: system paths (/proc, /sys, /dev) are not writable targets")
+                format!(
+                    "refusing to record to {shown}: system paths (/proc, /sys, /dev) are not writable targets"
+                )
             }
             Self::ParentMissing => {
                 format!("cannot record to {shown}: parent directory does not exist")
@@ -89,9 +91,7 @@ pub fn open_output(path: &Path, force: bool) -> Result<File, OpenError> {
             }
             Ok(file)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(OpenError::AlreadyExists)
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(OpenError::AlreadyExists),
         Err(e) => Err(OpenError::Io(e)),
     }
 }
@@ -102,10 +102,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn tempdir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "dockpulse-record-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("dockpulse-record-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

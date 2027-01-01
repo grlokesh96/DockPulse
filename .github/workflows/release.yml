@@ -1,0 +1,230 @@
+name: Release candidate / publish
+
+# Approval gate: this workflow never publishes as a side effect of a
+# pull request or a push to main.
+#   * workflow_dispatch with publish=false (default) builds a release
+#     candidate: per-target archives + SBOM + SHA256SUMS, uploaded as
+#     workflow artifacts only.
+#   * Publishing requires either a pushed vX.Y.Z tag or an explicit
+#     workflow_dispatch with publish=true, AND approval of the
+#     `production-release` GitHub Environment (configure required
+#     reviewers on that environment in repository settings).
+# Do not publish v1.0.0 until the release PR has been reviewed/approved.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub Release (requires production-release environment approval)"
+        type: boolean
+        default: false
+      tag:
+        description: "Release tag to publish (workflow_dispatch only)"
+        type: string
+        default: "v1.0.0"
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            archive: zip
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            archive: tar.gz
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust (stable, target)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          target: ${{ matrix.target }}
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
+          # key includes the target via cache key defaults per-runner
+      - name: Verify Cargo.toml version
+        shell: bash
+        run: |
+          python3 -c "import tomllib; v=tomllib.load(open('Cargo.toml','rb'))['package']['version']; assert v=='1.0.0', v; print('crate version', v)"
+      - name: Build release binary (locked)
+        run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Smoke-test native binary (--version)
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          BIN="target/${{ matrix.target }}/release/dockpulse"
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          "$BIN" --version
+      - name: Stage archive contents
+        shell: bash
+        run: |
+          VER=$(python3 -c "import tomllib;print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          STAGE="dockpulse-v${VER}-${{ matrix.target }}"
+          mkdir -p "$STAGE"
+          BIN="target/${{ matrix.target }}/release/dockpulse"
+          [ -f "$BIN.exe" ] && cp "$BIN.exe" "$STAGE/dockpulse.exe" || cp "$BIN" "$STAGE/dockpulse"
+          cp README.md LICENSE CHANGELOG.md "$STAGE/"
+          echo "$STAGE" > stage-name.txt
+      - name: Create tar.gz archive
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          STAGE=$(cat stage-name.txt)
+          tar -czf "${STAGE}.tar.gz" "$STAGE"
+      - name: Create zip archive
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $stage = Get-Content stage-name.txt
+          Compress-Archive -Path $stage -DestinationPath "$stage.zip"
+      - name: Upload release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dockpulse-${{ matrix.target }}
+          path: |
+            dockpulse-*.tar.gz
+            dockpulse-*.zip
+          if-no-files-found: error
+
+  sbom:
+    name: SBOM (CycloneDX)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Install cargo-cyclonedx
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2
+        with:
+          tool: cargo-cyclonedx
+      # cargo-cyclonedx 0.5 has no --locked/--output-file flags; it reads
+      # the committed Cargo.lock via cargo metadata. --override-filename
+      # gains a ".json" suffix from the format, hence "dockpulse.cdx".
+      # --target all includes platform-specific dependencies (windows-sys,
+      # objc2, ...) so one SBOM covers every release archive.
+      - name: Generate SBOM from Cargo.lock (all targets)
+        run: cargo cyclonedx --format json --spec-version 1.5 --target all --override-filename dockpulse.cdx
+      - name: Upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: dockpulse.cdx.json
+          if-no-files-found: error
+
+  sums:
+    name: checksums
+    needs: [build, sbom]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          merge-multiple: true
+      - name: Generate and verify SHA256SUMS
+        run: |
+          ls -1 dockpulse-*.tar.gz dockpulse-*.zip dockpulse.cdx.json
+          sha256sum dockpulse-*.tar.gz dockpulse-*.zip dockpulse.cdx.json > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Upload checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: checksums
+          path: SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    name: publish GitHub Release
+    needs: [build, sbom, sums]
+    # Tag pushes, or an explicit workflow_dispatch with publish=true.
+    # The production-release environment adds the human approval gate.
+    if: >-
+      ${{ github.event_name == 'push' ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+    runs-on: ubuntu-latest
+    environment: production-release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Download all artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          merge-multiple: true
+      - name: Verify checksums before publication
+        run: sha256sum -c SHA256SUMS
+      - name: Determine release tag
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          else
+            echo "TAG=${{ inputs.tag }}" >> "$GITHUB_ENV"
+          fi
+      - name: Install cosign (optional signing)
+        uses: sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159 # v3.9.2
+      - name: Sign SHA256SUMS (keyless, optional)
+        continue-on-error: true
+        run: |
+          cosign sign-blob --yes SHA256SUMS \
+            --output-signature SHA256SUMS.sigstore \
+            --output-certificate SHA256SUMS.pem
+          ls -l SHA256SUMS.sigstore SHA256SUMS.pem
+      - name: Publish release with verified artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASSETS="dockpulse-*.tar.gz dockpulse-*.zip dockpulse.cdx.json SHA256SUMS"
+          [ -f SHA256SUMS.sigstore ] && ASSETS="$ASSETS SHA256SUMS.sigstore SHA256SUMS.pem"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $ASSETS --clobber
+          else
+            gh release create "$TAG" $ASSETS \
+              --title "DockPulse $TAG" \
+              --notes-file .github/release-notes/v1.0.0.md
+          fi
+
+  candidate-summary:
+    name: candidate summary
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+    needs: [build, sbom, sums]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize candidate artifacts
+        run: |
+          echo "Release candidate built (nothing published)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Download the per-target workflow artifacts, the SBOM and SHA256SUMS from this run, verify with sha256sum -c SHA256SUMS, then re-run with publish=true only after PR approval." >> "$GITHUB_STEP_SUMMARY"

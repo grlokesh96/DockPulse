@@ -92,8 +92,10 @@ fn bench_empty(cfg: &DiagConfig, label: &str) {
 
 fn bench_rules(rules: &[&str]) {
     // Bisect: production-shaped inputs, one rule enabled at a time.
-    let mut cfg = DiagConfig::default();
-    cfg.enabled_rules = rules.iter().map(|r| (*r).to_owned()).collect();
+    let cfg = DiagConfig {
+        enabled_rules: rules.iter().map(|r| (*r).to_owned()).collect(),
+        ..DiagConfig::default()
+    };
     let data = inputs(100, 2);
     let mut engine = DiagEngine::new();
     for now in 0..20 {

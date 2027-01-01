@@ -59,6 +59,7 @@ impl Fixture {
         self.cwd.join("dockpulse.toml")
     }
 
+    #[allow(clippy::type_complexity)]
     fn env(&self, extra: &[(&str, String)]) -> Box<dyn Fn(&str) -> Option<String>> {
         // XDG_CONFIG_HOME points the user layer at our temp tree on every
         // platform that consults it; HOME is the fallback base. Extra
@@ -98,7 +99,10 @@ fn missing_config_is_not_an_error() {
     assert_eq!(settings.refresh_ms, 1_000);
     assert_eq!(settings.history_samples, 60);
     assert_eq!(settings.log_tail, 200);
-    assert!(warnings.is_empty(), "no warnings for defaults: {warnings:?}");
+    assert!(
+        warnings.is_empty(),
+        "no warnings for defaults: {warnings:?}"
+    );
 }
 
 #[test]
@@ -110,14 +114,22 @@ fn precedence_flags_beat_env_beat_project_beat_user() {
     // All four layers present: the flag wins.
     let cli = Cli::try_parse_from(["dockpulse", "--refresh-ms", "5000"]).expect("parse");
     let (settings, _) = cli
-        .resolved(&fx.env(&[("DOCKPULSE_REFRESH", "4000".into())]), &fx.cwd, Some(&fx.home))
+        .resolved(
+            &fx.env(&[("DOCKPULSE_REFRESH", "4000".into())]),
+            &fx.cwd,
+            Some(&fx.home),
+        )
         .expect("resolve");
     assert_eq!(settings.refresh_ms, 5_000, "flag beats env/project/user");
 
     // No flag: env wins.
     let cli = Cli::try_parse_from(["dockpulse"]).expect("parse");
     let (settings, _) = cli
-        .resolved(&fx.env(&[("DOCKPULSE_REFRESH", "4000".into())]), &fx.cwd, Some(&fx.home))
+        .resolved(
+            &fx.env(&[("DOCKPULSE_REFRESH", "4000".into())]),
+            &fx.cwd,
+            Some(&fx.home),
+        )
         .expect("resolve");
     assert_eq!(settings.refresh_ms, 4_000, "env beats project/user");
 
@@ -171,7 +183,10 @@ fn oversized_config_is_rejected_at_1mib() {
 #[test]
 fn out_of_range_is_clamped_with_warning() {
     let fx = Fixture::new("clamp");
-    write(&fx.project_config(), "refresh_ms = 10\nhistory_samples = 99999\n");
+    write(
+        &fx.project_config(),
+        "refresh_ms = 10\nhistory_samples = 99999\n",
+    );
     let cli = Cli::try_parse_from(["dockpulse"]).expect("parse");
     let (settings, warnings) = cli
         .resolved(&fx.env(&[]), &fx.cwd, Some(&fx.home))
@@ -243,12 +258,13 @@ fn diag_thresholds_from_toml_and_env() {
         .expect("resolve");
     assert_eq!(settings.diag.cpu_saturation_pct, 80.0);
     assert_eq!(settings.diag.leak_growth_pct, 40.0);
-    assert_eq!(settings.diag.cpu_recovery_pct, 70.0, "default recovery kept");
+    assert_eq!(
+        settings.diag.cpu_recovery_pct, 70.0,
+        "default recovery kept"
+    );
     assert_eq!(settings.diag.trackers_max, 512, "clamped to the hard cap");
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.field == "diag.trackers_max"),
+        warnings.iter().any(|w| w.field == "diag.trackers_max"),
         "clamp warns: {warnings:?}"
     );
     assert!(settings.diag.rule_enabled("D001"));

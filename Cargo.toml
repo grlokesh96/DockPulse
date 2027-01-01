@@ -1,19 +1,25 @@
 [package]
 name = "dockpulse"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
-rust-version = "1.85"
+# Effective MSRV: the pinned sysinfo 0.40.5 declares rust-version = 1.95,
+# so 1.85 (the original plan) cannot build this lockfile. Phase 10 audit.
+rust-version = "1.95"
 description = "Lightweight local terminal monitoring"
 license = "MIT"
+repository = "https://github.com/grlokesh96/DockPulse"
+keywords = ["docker", "podman", "monitoring", "terminal", "tui"]
+categories = ["command-line-utilities"]
 publish = false
 
 [dependencies]
 clap = { version = "=4.5.23", features = ["derive"] }
 crossterm = "=0.28.1"
 ratatui = { version = "=0.29.0", default-features = false, features = ["crossterm"] }
-# Pinned to 1.50.0 (not latest) because it is the release whose tokio-macros is available in the
-# verified vendor set; see docs/planning/TECHNOLOGY-EVALUATION.md section 2.4.
-tokio = { version = "=1.50.0", default-features = false, features = ["macros", "rt", "sync", "time"] }
+# Originally pinned to 1.50.0 (offline vendor constraint, since lifted). Phase 10:
+# bumped to 1.55.1 to clear RUSTSEC-2026-0386 (AsyncFd I/O-safety, unsound in 1.50.0);
+# see docs/planning/RELEASE-AUDIT.md and .cargo/audit.toml.
+tokio = { version = "=1.55.1", default-features = false, features = ["macros", "rt", "sync", "time"] }
 # Phase 02 host metrics. Exact pin per docs/planning/TECHNOLOGY-EVALUATION.md §2.6;
 # smallest feature set only (never gpu/component/user). Resolved: sysinfo 0.40.5.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system", "disk", "network"] }
@@ -35,7 +41,7 @@ serde_json = { version = "=1.0.158", default-features = false, features = ["std"
 toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [dev-dependencies]
-tokio = { version = "=1.50.0", default-features = false, features = ["macros", "rt", "sync", "time", "test-util"] }
+tokio = { version = "=1.55.1", default-features = false, features = ["macros", "rt", "sync", "time", "test-util"] }
 
 # Phase 09 micro-benches: std-only timing harnesses (Criterion is not
 # fetchable in the offline sandbox; see PERFORMANCE-RESULTS.md).

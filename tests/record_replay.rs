@@ -8,7 +8,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::{AtomicU64, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -24,14 +27,13 @@ use dockpulse::{
         ContainerInfo, ContainerStatUpdate, LifecycleAction, LifecycleEvent,
         stats::ContainerMetrics,
     },
+    metrics::HostSample,
     record::{
-        limits,
+        limits, open_output,
         schema::{DroppedBody, HostMetricBody, RecordEvent},
         writer::{FileSink, FinaliseReason, RecordStart, Recorder},
-        open_output,
     },
     replay::{Reader, Speed},
-    metrics::HostSample,
     ui::{self, theme::ThemeKind},
 };
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
@@ -86,10 +88,7 @@ fn key(code: KeyCode) -> AppEvent2 {
 type AppEvent2 = crossterm::event::KeyEvent;
 
 fn send_key(state: &mut AppState, code: KeyCode) {
-    update(
-        state,
-        dockpulse::app::event::AppEvent::Input(key(code)),
-    );
+    update(state, dockpulse::app::event::AppEvent::Input(key(code)));
 }
 
 fn render(state: &AppState, width: u16, height: u16) -> String {
@@ -308,7 +307,12 @@ fn corrupt_middle_line_exits_2_via_cli() {
         .stdout(std::process::Stdio::piped())
         .output()
         .expect("spawn");
-    assert_eq!(out.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("line 3"), "stderr: {stderr}");
 }
@@ -396,11 +400,7 @@ fn api_info(state_label: ContainerState, mem_limit: u64) -> ContainerInfo {
     api_info_health(state_label, mem_limit, Health::Healthy)
 }
 
-fn api_info_health(
-    state_label: ContainerState,
-    mem_limit: u64,
-    health: Health,
-) -> ContainerInfo {
+fn api_info_health(state_label: ContainerState, mem_limit: u64, health: Health) -> ContainerInfo {
     ContainerInfo {
         id: ContainerId::new("5b1e0c3a9d21"),
         name: Arc::from("api"),
@@ -420,10 +420,7 @@ fn api_info_health(
     }
 }
 
-fn apply_and_record(
-    state: &mut AppState,
-    event: dockpulse::app::event::AppEvent,
-) {
+fn apply_and_record(state: &mut AppState, event: dockpulse::app::event::AppEvent) {
     let echo = event.clone();
     update(state, event);
     record_hook(state, &echo);
@@ -456,12 +453,14 @@ fn recorded_mock_session_replays_to_identical_findings() {
     apply_and_record(&mut live, AppEvent::Tick(0));
     for t in 0..45_u64 {
         let at = t * 1_000;
-        let mut host = HostSample::default();
-        host.at_ms = at;
-        host.cpu_pct = Some(20.0);
-        host.mem_pct = Some(50.0);
-        host.mem_used = Some(8 * 1024 * MIB);
-        host.mem_total = Some(16 * 1024 * MIB);
+        let host = HostSample {
+            at_ms: at,
+            cpu_pct: Some(20.0),
+            mem_pct: Some(50.0),
+            mem_used: Some(8 * 1024 * MIB),
+            mem_total: Some(16 * 1024 * MIB),
+            ..HostSample::default()
+        };
         apply_and_record(&mut live, AppEvent::HostSample(Arc::new(host)));
 
         let health = if t >= 10 {
@@ -473,16 +472,16 @@ fn recorded_mock_session_replays_to_identical_findings() {
             &mut live,
             AppEvent::EngineInventory {
                 epoch: 1,
-                containers: vec![api_info_health(
-                    ContainerState::Running,
-                    LIMIT,
-                    health,
-                )],
+                containers: vec![api_info_health(ContainerState::Running, LIMIT, health)],
                 now_unix_ms: 1_700_000_000_000 + at,
             },
         );
 
-        let mem_used = if t >= 5 { LIMIT * 95 / 100 } else { LIMIT * 40 / 100 };
+        let mem_used = if t >= 5 {
+            LIMIT * 95 / 100
+        } else {
+            LIMIT * 40 / 100
+        };
         apply_and_record(
             &mut live,
             AppEvent::EngineStats {
@@ -579,7 +578,10 @@ fn recorded_mock_session_replays_to_identical_findings() {
         replay_opened.iter().any(|(r, _)| r == "D005"),
         "replay D005 re-derived from lifecycle: {replay_opened:?}"
     );
-    assert_eq!(live_findings, replay_findings, "R-3 identical open findings");
+    assert_eq!(
+        live_findings, replay_findings,
+        "R-3 identical open findings"
+    );
 
     let live_rows: Vec<(String, ContainerState)> = live
         .containers
@@ -634,7 +636,10 @@ fn seek_reproduces_linear_playback_state() {
     // Prime last_tick so the first 1 s tick advances a full second.
     update(&mut linear, dockpulse::app::event::AppEvent::Tick(0));
     for t in 1..=480_u64 {
-        update(&mut linear, dockpulse::app::event::AppEvent::Tick(t * 1_000));
+        update(
+            &mut linear,
+            dockpulse::app::event::AppEvent::Tick(t * 1_000),
+        );
     }
     // Pause (header shows paused, matching the seek side), then settle
     // the diag cadence with zero-dt ticks after the pause rebuild.
@@ -663,8 +668,16 @@ fn seek_reproduces_linear_playback_state() {
         Some(480_000),
         "R-10: same playhead"
     );
-    assert_eq!(linear_frame, render(&seeked, 120, 30), "R-10 identical frame");
-    assert_eq!(linear_findings, finding_set(&seeked), "R-10 identical findings");
+    assert_eq!(
+        linear_frame,
+        render(&seeked, 120, 30),
+        "R-10 identical frame"
+    );
+    assert_eq!(
+        linear_findings,
+        finding_set(&seeked),
+        "R-10 identical findings"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -761,9 +774,18 @@ fn recording_excludes_sensitive_fields_by_default() {
     let _ = recorder.finalise(FinaliseReason::Signal);
     let bytes = std::fs::read(&path).expect("read recording");
     let text = String::from_utf8_lossy(&bytes);
-    assert!(!text.contains("hunter2"), "R-15: secrets must not appear:\n{text}");
-    assert!(!text.contains("password"), "R-15: log text excluded by default");
+    assert!(
+        !text.contains("hunter2"),
+        "R-15: secrets must not appear:\n{text}"
+    );
+    assert!(
+        !text.contains("password"),
+        "R-15: log text excluded by default"
+    );
     assert!(!text.contains("hostname"), "R-15: no hostname by default");
-    assert!(!text.contains("\"status\""), "R-15: raw status text is not recorded");
+    assert!(
+        !text.contains("\"status\""),
+        "R-15: raw status text is not recorded"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

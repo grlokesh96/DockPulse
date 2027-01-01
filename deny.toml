@@ -1,0 +1,44 @@
+# cargo-deny policy for DockPulse.
+#
+# Evidence base: `cargo metadata --locked` over the committed Cargo.lock
+# (177 packages at v1.0.0 preparation). Licence expressions present in
+# the resolved tree: MIT, Apache-2.0, Unicode-3.0 (unicode-ident and the
+# ICU4X crates pulled in via the `url`/`idna` chain), Zlib,
+# "Apache-2.0 WITH LLVM-exception" (rustc-demangle family), and OR
+# combinations of the above with Unlicense/BSL-1.0 as the unchosen
+# alternative (cargo-deny accepts an OR expression when one branch is
+# allowed, so Unlicense/BSL-1.0 are deliberately NOT allowlisted).
+# Anything outside the allowlist below fails the audit job; adding a
+# licence requires recording the justification here and in PROGRESS.md.
+
+[advisories]
+# Documented exceptions, mirrored in .cargo/audit.toml (which enforces
+# the stricter `cargo audit --deny warnings`). See RELEASE-AUDIT.md.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 (proc-macro via ratatui 0.29) unmaintained, no fix exists; compile-time only" },
+    { id = "RUSTSEC-2026-0002", reason = "lru 0.12.5 IterMut unsoundness (via ratatui 0.29); ratatui uses only get_or_insert/resize/cap, never iter_mut; fix requires ratatui 0.30 migration" },
+    { id = "RUSTSEC-2026-0253", reason = "lru 0.12.5 pop() panic-safety (via ratatui 0.29); ratatui never calls pop(); fix requires ratatui 0.30 migration" },
+]
+
+[bans]
+# Duplicate major versions exist in the tree today (e.g. syn 2.x + 3.x,
+# several windows-sys versions). Denying them outright would fail on
+# the current, reviewed lockfile; they are warned and tracked for a
+# future dependency refresh rather than silently allowed.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

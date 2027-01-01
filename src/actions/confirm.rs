@@ -72,11 +72,7 @@ pub fn buttons_line(focus: ConfirmFocus) -> String {
 }
 
 fn display_or_dash(value: &str) -> &str {
-    if value.trim().is_empty() {
-        "-"
-    } else {
-        value
-    }
+    if value.trim().is_empty() { "-" } else { value }
 }
 
 fn short(id: &crate::app::state::ContainerId) -> String {
@@ -119,7 +115,10 @@ mod tests {
         assert!(joined.contains("a1b2c3d4e5f6"), "{joined}");
         assert!(joined.contains("postgres:15"), "{joined}");
         assert!(joined.contains("running"), "{joined}");
-        assert!(joined.contains("unix:///run/podman/podman.sock"), "{joined}");
+        assert!(
+            joined.contains("unix:///run/podman/podman.sock"),
+            "{joined}"
+        );
         assert!(
             joined.contains("POST /containers/a1b2c3d4e5f6/restart"),
             "{joined}"

@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use crate::error::PERMISSION_REMEDIATION;
 
-use super::{endpoint::Endpoint, Engine, EngineError};
+use super::{Engine, EngineError, endpoint::Endpoint};
 
 /// Which engine the user asked for (`--engine`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -239,16 +239,16 @@ async fn connect_at(
         return Ok(std::sync::Arc::new(docker_engine));
     }
     if kind == EngineKind::Podman {
-        return Ok(std::sync::Arc::new(super::podman::PodmanEngine::from_inner(
-            docker_engine,
-        )));
+        return Ok(std::sync::Arc::new(
+            super::podman::PodmanEngine::from_inner(docker_engine),
+        ));
     }
     // auto: ask the daemon who it is.
     let info = docker_engine.ping().await?;
     if info.is_podman {
-        Ok(std::sync::Arc::new(super::podman::PodmanEngine::from_inner(
-            docker_engine,
-        )))
+        Ok(std::sync::Arc::new(
+            super::podman::PodmanEngine::from_inner(docker_engine),
+        ))
     } else {
         Ok(std::sync::Arc::new(docker_engine))
     }

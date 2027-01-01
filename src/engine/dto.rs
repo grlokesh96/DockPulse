@@ -12,9 +12,9 @@ use serde_json::Value;
 use crate::app::state::Health;
 
 use super::{
+    ContainerInfo, ContainerStatsRaw, EngineInfo, LifecycleAction, LifecycleEvent, NetworkCounters,
     clean_image, clean_name, parse_container_state, parse_health, parse_rfc3339_ms,
-    validate_container_id, ContainerInfo, ContainerStatsRaw, EngineInfo, LifecycleAction,
-    LifecycleEvent, NetworkCounters,
+    validate_container_id,
 };
 
 fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -112,11 +112,9 @@ pub fn container_from_list(v: &Value) -> Option<ContainerInfo> {
 pub fn container_from_inspect(v: &Value) -> Option<ContainerInfo> {
     let id = validate_container_id(str_at(v, "Id")?)?;
     let state_obj = v.get("State");
-    let state = state_obj.map_or(state_raw_fallback(), |s| {
-        match str_at(s, "Status") {
-            Some(status) if !status.is_empty() => parse_container_state(status),
-            _ => state_raw_fallback_from(s),
-        }
+    let state = state_obj.map_or(state_raw_fallback(), |s| match str_at(s, "Status") {
+        Some(status) if !status.is_empty() => parse_container_state(status),
+        _ => state_raw_fallback_from(s),
     });
     let health = state_obj
         .and_then(|s| s.get("Health"))
@@ -124,7 +122,10 @@ pub fn container_from_inspect(v: &Value) -> Option<ContainerInfo> {
         .map_or(Health::Unavailable, |h| parse_health(Some(h)));
     // While running, Docker reports ExitCode 0; only stopped containers
     // carry a meaningful code, so anything else becomes None.
-    let exit_code = match state_obj.and_then(|s| s.get("ExitCode")).and_then(Value::as_i64) {
+    let exit_code = match state_obj
+        .and_then(|s| s.get("ExitCode"))
+        .and_then(Value::as_i64)
+    {
         Some(code) if state.is_stopped() => i32::try_from(code).ok(),
         _ => None,
     };
@@ -136,12 +137,7 @@ pub fn container_from_inspect(v: &Value) -> Option<ContainerInfo> {
     Some(ContainerInfo {
         id,
         name: clean_name(str_at(v, "Name").unwrap_or_default()).into(),
-        image: clean_image(
-            config
-                .and_then(|c| str_at(c, "Image"))
-                .unwrap_or_default(),
-        )
-        .into(),
+        image: clean_image(config.and_then(|c| str_at(c, "Image")).unwrap_or_default()).into(),
         state,
         health,
         status: Arc::from(""),
@@ -152,9 +148,12 @@ pub fn container_from_inspect(v: &Value) -> Option<ContainerInfo> {
         finished_at_ms: state_obj
             .and_then(|s| str_at(s, "FinishedAt"))
             .and_then(parse_rfc3339_ms),
-        restart_count: u64_at(v, "RestartCount").map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+        restart_count: u64_at(v, "RestartCount")
+            .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
         exit_code,
-        oom_killed: state_obj.and_then(|s| bool_at(s, "OOMKilled")).unwrap_or(false),
+        oom_killed: state_obj
+            .and_then(|s| bool_at(s, "OOMKilled"))
+            .unwrap_or(false),
         mem_limit,
         ports: Vec::new(),
         compose_project: compose_project(config.and_then(|c| c.get("Labels"))),
@@ -185,11 +184,11 @@ fn sum_op(entries: Option<&Vec<Value>>, wanted: &str) -> Option<u64> {
     let mut total: u64 = 0;
     let mut seen = false;
     for entry in entries {
-        if str_at(entry, "op") == Some(wanted) {
-            if let Some(value) = u64_at(entry, "value") {
-                total = total.saturating_add(value);
-                seen = true;
-            }
+        if str_at(entry, "op") == Some(wanted)
+            && let Some(value) = u64_at(entry, "value")
+        {
+            total = total.saturating_add(value);
+            seen = true;
         }
     }
     seen.then_some(total)
@@ -294,13 +293,12 @@ pub fn docker_state_string_from_libpod(raw: &str) -> &str {
 /// `Version` like `5.x` plus `LibpodVersion`. The `Components` array's
 /// `Name: podman` entry is the most reliable marker across both.
 pub fn version_indicates_podman(v: &Value) -> bool {
-    if let Some(components) = v.get("Components").and_then(Value::as_array) {
-        if components
+    if let Some(components) = v.get("Components").and_then(Value::as_array)
+        && components
             .iter()
             .any(|c| str_at(c, "Name") == Some("podman"))
-        {
-            return true;
-        }
+    {
+        return true;
     }
     v.get("LibpodVersion").is_some()
 }

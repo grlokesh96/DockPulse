@@ -168,10 +168,7 @@ impl FindingGroups {
 
     pub fn observe(&mut self, diag: &DiagEngine) {
         for finding in diag.open_findings() {
-            let key = (
-                finding.rule.code().to_owned(),
-                finding.subject.label(),
-            );
+            let key = (finding.rule.code().to_owned(), finding.subject.label());
             let entry = self.map.entry(key).or_insert_with(|| FindingSummary {
                 rule: finding.rule.code().to_owned(),
                 severity: finding.severity,
@@ -218,11 +215,7 @@ impl FindingGroups {
     pub fn into_sorted(self) -> Vec<FindingSummary> {
         let mut findings: Vec<FindingSummary> = self.map.into_values().collect();
         findings.sort_by(|a, b| {
-            (a.first_seen_ms, &a.rule, &a.subject).cmp(&(
-                b.first_seen_ms,
-                &b.rule,
-                &b.subject,
-            ))
+            (a.first_seen_ms, &a.rule, &a.subject).cmp(&(b.first_seen_ms, &b.rule, &b.subject))
         });
         findings
     }
@@ -268,11 +261,9 @@ impl ContainerAcc {
             image: self.image,
             samples: self.samples,
             peak_cpu_pct: self.cpu_peak,
-            mean_cpu_pct: (self.cpu_count > 0)
-                .then(|| self.cpu_sum / self.cpu_count as f64),
+            mean_cpu_pct: (self.cpu_count > 0).then_some(self.cpu_sum / self.cpu_count as f64),
             peak_mem_pct: self.mem_peak,
-            mean_mem_pct: (self.mem_count > 0)
-                .then(|| self.mem_sum / self.mem_count as f64),
+            mean_mem_pct: (self.mem_count > 0).then_some(self.mem_sum / self.mem_count as f64),
             restarts: self.restarts,
             oom_kills: self.oom_kills,
         }
@@ -296,11 +287,9 @@ impl HostAcc {
         HostSummary {
             samples: self.samples,
             peak_cpu_pct: self.cpu_peak,
-            mean_cpu_pct: (self.cpu_count > 0)
-                .then(|| self.cpu_sum / self.cpu_count as f64),
+            mean_cpu_pct: (self.cpu_count > 0).then_some(self.cpu_sum / self.cpu_count as f64),
             peak_mem_pct: self.mem_peak,
-            mean_mem_pct: (self.mem_count > 0)
-                .then(|| self.mem_sum / self.mem_count as f64),
+            mean_mem_pct: (self.mem_count > 0).then_some(self.mem_sum / self.mem_count as f64),
             peak_load1: self.load1_peak,
         }
     }
@@ -308,9 +297,7 @@ impl HostAcc {
 
 fn mem_pct(used: Option<u64>, total: Option<u64>) -> Option<f32> {
     match (used, total) {
-        (Some(used), Some(total)) if total > 0 => {
-            Some((used as f64 / total as f64 * 100.0) as f32)
-        }
+        (Some(used), Some(total)) if total > 0 => Some((used as f64 / total as f64 * 100.0) as f32),
         _ => None,
     }
 }
@@ -328,7 +315,7 @@ fn replay_settings(base: &Settings, reader: Reader, path: PathBuf) -> Settings {
         mouse: false,
         history_samples: base.history_samples,
         log_tail: base.log_tail,
-        log_limits: base.log_limits.clone(),
+        log_limits: base.log_limits,
         diag: base.diag.clone(),
         record: base.record.clone(),
         record_runtime: None,
@@ -397,8 +384,7 @@ pub fn summarize_recording(reader: Reader, base: &Settings) -> Result<RecordingP
                         host.mem_peak = Some(host.mem_peak.map_or(pct, |p| p.max(pct)));
                     }
                     if let Some(load1) = m.load1 {
-                        host.load1_peak =
-                            Some(host.load1_peak.map_or(load1, |p| p.max(load1)));
+                        host.load1_peak = Some(host.load1_peak.map_or(load1, |p| p.max(load1)));
                     }
                 }
                 RecordEvent::Inventory(inv) => {
@@ -420,9 +406,7 @@ pub fn summarize_recording(reader: Reader, base: &Settings) -> Result<RecordingP
                     match l.event.as_str() {
                         "restart" => entry.restarts += 1,
                         "oom" => count_oom(entry, envelope.t_ms),
-                        "die" if l.oom_killed == Some(true) => {
-                            count_oom(entry, envelope.t_ms)
-                        }
+                        "die" if l.oom_killed == Some(true) => count_oom(entry, envelope.t_ms),
                         _ => {}
                     }
                 }
@@ -447,9 +431,7 @@ pub fn summarize_recording(reader: Reader, base: &Settings) -> Result<RecordingP
                 error.to_owned(),
             )));
         }
-        if player.state() == PlayState::Ended
-            || (advance.applied.is_empty() && !advance.moved)
-        {
+        if player.state() == PlayState::Ended || (advance.applied.is_empty() && !advance.moved) {
             break;
         }
     }

@@ -8,14 +8,14 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use dockpulse::{
-    actions::{execute, plan, ActionError, ActionGuard, ActionKind, ActionOutcome},
+    actions::{ActionError, ActionGuard, ActionKind, ActionOutcome, execute, plan},
     app::{
         event::{AppEvent, Effect},
         state::{AppState, ContainerState, Health, Overlay, Severity},
         update::update,
     },
     cli::{Mode, Settings},
-    engine::{discovery::EngineKind, mock::MockEngine, ContainerInfo, Engine, EngineError},
+    engine::{ContainerInfo, Engine, EngineError, discovery::EngineKind, mock::MockEngine},
     logs::LogLimits,
     ui::theme::ThemeKind,
 };
@@ -88,7 +88,9 @@ fn drive_confirm_flow(state: &mut AppState) -> dockpulse::app::event::Changed {
     update(state, key(KeyCode::Enter))
 }
 
-fn execute_effects(changed: &dockpulse::app::event::Changed) -> Vec<&dockpulse::actions::ActionRequest> {
+fn execute_effects(
+    changed: &dockpulse::app::event::Changed,
+) -> Vec<&dockpulse::actions::ActionRequest> {
     changed
         .effects
         .iter()
@@ -136,7 +138,10 @@ fn missing_confirmation_sends_nothing() {
     assert!(matches!(state.ui.overlay, Some(Overlay::Actions { .. })));
     // Running container: menu cursor defaults to Stop; Enter plans it.
     let changed = update(&mut state, key(KeyCode::Enter));
-    assert!(execute_effects(&changed).is_empty(), "planning must not execute");
+    assert!(
+        execute_effects(&changed).is_empty(),
+        "planning must not execute"
+    );
     assert_eq!(
         state.ui.overlay,
         Some(Overlay::ConfirmAction {
@@ -206,23 +211,23 @@ async fn correct_permission_and_confirmation_permits_mocked_action() {
     assert_eq!(mock.action_calls(), 1);
 
     // The runtime outcome maps to a Done audit outcome.
-    let outcome = ActionOutcome::from_result(
-        &request,
-        state.engine_label.clone(),
-        Ok(done),
-        state.now,
-    );
+    let outcome =
+        ActionOutcome::from_result(&request, state.engine_label.clone(), Ok(done), state.now);
     assert_eq!(outcome.result.label(), "done");
     assert_eq!(outcome.reason, None);
     let changed = update(&mut state, AppEvent::ActionResult(outcome));
-    assert!(changed
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::ActionAudit(_))));
-    assert!(state
-        .notices
-        .iter()
-        .any(|n| n.text.contains("succeeded") && n.severity == Severity::Ok));
+    assert!(
+        changed
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::ActionAudit(_)))
+    );
+    assert!(
+        state
+            .notices
+            .iter()
+            .any(|n| n.text.contains("succeeded") && n.severity == Severity::Ok)
+    );
 }
 
 #[test]
@@ -254,20 +259,21 @@ fn plan_rejects_invalid_transition() {
     assert!(execute_effects(&changed).is_empty());
     assert!(state.pending_action.is_none());
     assert!(matches!(state.ui.overlay, Some(Overlay::Actions { .. })));
-    assert!(state.notices.iter().any(|n| n.text.contains("cannot start")));
+    assert!(
+        state
+            .notices
+            .iter()
+            .any(|n| n.text.contains("cannot start"))
+    );
 }
 
 #[tokio::test]
 async fn aborts_on_id_mismatch() {
     let (mock, engine) = mock_with(ContainerState::Running);
     let mut other = info(ContainerState::Running);
-    other.id = dockpulse::app::state::ContainerId::new(
-        "b2c3d4e5f6a1b2c3d4e5f6b2c3d4e5f6a1b2c3d4e5f6",
-    );
-    mock.set_inspect(
-        dockpulse::app::state::ContainerId::new(ID),
-        Ok(other),
-    );
+    other.id =
+        dockpulse::app::state::ContainerId::new("b2c3d4e5f6a1b2c3d4e5f6b2c3d4e5f6a1b2c3d4e5f6");
+    mock.set_inspect(dockpulse::app::state::ContainerId::new(ID), Ok(other));
     let mut state = state_with(Mode::Monitor, true, ContainerState::Running);
     let changed = drive_confirm_flow(&mut state);
     let request = (*execute_effects(&changed)[0]).clone();
@@ -335,7 +341,11 @@ async fn expired_confirmation_aborts() {
     let guard = ActionGuard::confirm(request.clone(), state.now).expect("fresh at mint");
     let err = execute(engine.as_ref(), &guard, request.expires_at_ms).await;
     assert_eq!(err, Err(ActionError::Expired));
-    assert_eq!(mock.calls("inspect_container"), 0, "expired must not even inspect");
+    assert_eq!(
+        mock.calls("inspect_container"),
+        0,
+        "expired must not even inspect"
+    );
     assert_eq!(mock.action_calls(), 0);
 }
 
@@ -422,7 +432,10 @@ async fn engine_rejection_is_recorded_without_retry() {
     assert_eq!(request.kind, ActionKind::Start, "exited defaults to start");
     let guard = ActionGuard::confirm(request.clone(), state.now).expect("fresh");
     let err = execute(engine.as_ref(), &guard, state.now).await;
-    assert!(matches!(err, Err(ActionError::Engine(EngineError::NotFound(_)))));
+    assert!(matches!(
+        err,
+        Err(ActionError::Engine(EngineError::NotFound(_)))
+    ));
     assert_eq!(mock.calls("start_container"), 1);
     let outcome = ActionOutcome::from_result(&request, "podman x".into(), err, state.now);
     assert_eq!(outcome.result.label(), "failed");
@@ -463,7 +476,10 @@ fn dialog_shows_exact_api_call() {
         "running",
         "POST /containers/a1b2c3d4e5f6/restart",
     ] {
-        assert!(joined.contains(needle), "dialog missing {needle:?}:\n{joined}");
+        assert!(
+            joined.contains(needle),
+            "dialog missing {needle:?}:\n{joined}"
+        );
     }
 }
 
@@ -504,7 +520,7 @@ fn read_only_flag_conflicts_with_allow_actions() {
 
 #[test]
 fn recording_action_line_roundtrips_and_old_kinds_still_parse() {
-    use dockpulse::record::schema::{parse_line, to_line, ActionBody, RecordEvent};
+    use dockpulse::record::schema::{ActionBody, RecordEvent, parse_line, to_line};
     let body = ActionBody {
         action: "restart".into(),
         id12: "a1b2c3d4e5f6".into(),
@@ -513,8 +529,8 @@ fn recording_action_line_roundtrips_and_old_kinds_still_parse() {
         result: "rejected".into(),
         reason: Some("identity_changed".into()),
     };
-    let line = to_line(7, 1234, &RecordEvent::Action(body.clone()))
-        .expect("action line serializes");
+    let line =
+        to_line(7, 1234, &RecordEvent::Action(body.clone())).expect("action line serializes");
     assert!(line.contains("\"kind\":\"action\""), "{line}");
     let parsed = parse_line(&line).expect("new reader parses action");
     assert_eq!(parsed.event, RecordEvent::Action(body));
@@ -524,8 +540,15 @@ fn recording_action_line_roundtrips_and_old_kinds_still_parse() {
     // An old (/1) reader meets `action` as an unknown kind: skipped
     // and counted, never fatal — that is the additive-schema contract.
     let old_kinds = [
-        "header", "host_metric", "inventory", "container_stat", "lifecycle", "finding",
-        "dropped", "log", "end",
+        "header",
+        "host_metric",
+        "inventory",
+        "container_stat",
+        "lifecycle",
+        "finding",
+        "dropped",
+        "log",
+        "end",
     ];
     let kind_in_line = line
         .split("\"kind\":\"")

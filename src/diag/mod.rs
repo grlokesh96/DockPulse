@@ -107,11 +107,15 @@ impl RuleId {
             RuleId::D007 => {
                 "Read the healthcheck output in the container logs; check start period and timeouts"
             }
-            RuleId::D008 => "Read the last log lines before exit; check the entrypoint and config mounts",
+            RuleId::D008 => {
+                "Read the last log lines before exit; check the entrypoint and config mounts"
+            }
             RuleId::D009 => {
                 "Identify the mount and the largest consumers; check log rotation and volume growth"
             }
-            RuleId::D010 => "Confirm it is intentional (idle replica, sidecar); consider scaling down",
+            RuleId::D010 => {
+                "Confirm it is intentional (idle replica, sidecar); consider scaling down"
+            }
         }
     }
 }
@@ -194,7 +198,8 @@ impl Evidence {
         }
         let raw = value.to_string();
         let truncated: String = raw.chars().take(Self::MAX_VALUE_CHARS).collect();
-        self.pairs.push((Arc::from(key), Arc::from(truncated.as_str())));
+        self.pairs
+            .push((Arc::from(key), Arc::from(truncated.as_str())));
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -412,7 +417,6 @@ impl Tracker {
             last_sample_at: None,
         }
     }
-
 }
 
 /// The stateful diagnostics engine: trackers + open findings + timeline.
@@ -542,12 +546,12 @@ impl DiagEngine {
             if feed.stale {
                 continue;
             }
-            if cfg.rule_enabled("D002") {
-                if let Some(cpu) = feed.cpu_pct {
-                    let tr = self.tracker(RuleId::D002, Subject::Host, now);
-                    push_sample(tr, feed.at_ms, f64::from(cpu));
-                    tr.last_cpu_pct = Some(cpu);
-                }
+            if cfg.rule_enabled("D002")
+                && let Some(cpu) = feed.cpu_pct
+            {
+                let tr = self.tracker(RuleId::D002, Subject::Host, now);
+                push_sample(tr, feed.at_ms, f64::from(cpu));
+                tr.last_cpu_pct = Some(cpu);
             }
             if cfg.rule_enabled("D009") {
                 for mount in &feed.mounts {
@@ -574,11 +578,7 @@ impl DiagEngine {
         }
 
         // 3. Container feeds.
-        let known: HashSet<ContainerId> = inputs
-            .containers
-            .iter()
-            .map(|f| f.id.clone())
-            .collect();
+        let known: HashSet<ContainerId> = inputs.containers.iter().map(|f| f.id.clone()).collect();
         for feed in &inputs.containers {
             self.ingest_container(cfg, feed, now, &mut out);
         }
@@ -591,7 +591,13 @@ impl DiagEngine {
                 self.eval_restarts(cfg, &feed.id, now, &mut out);
             }
             if cfg.rule_enabled("D008") {
-                self.eval_unexpected_exit_recovery(cfg, &feed.id, feed.present_running, now, &mut out);
+                self.eval_unexpected_exit_recovery(
+                    cfg,
+                    &feed.id,
+                    feed.present_running,
+                    now,
+                    &mut out,
+                );
             }
         }
 
@@ -607,7 +613,16 @@ impl DiagEngine {
         for (rule, subject) in gone {
             if let Some(tr) = self.trackers.get_mut(&(rule, subject.clone())) {
                 let cooldown = cooldown_ms(rule);
-                resolve_finding(&mut self.timeline, cfg, tr, rule, &subject, now, cooldown, &mut out);
+                resolve_finding(
+                    &mut self.timeline,
+                    cfg,
+                    tr,
+                    rule,
+                    &subject,
+                    now,
+                    cooldown,
+                    &mut out,
+                );
             }
             self.trackers.remove(&(rule, subject));
         }
@@ -679,7 +694,10 @@ impl DiagEngine {
             if !cfg.rule_enabled("D005") {
                 return;
             }
-            let tr = self.trackers.entry((RuleId::D005, subject.clone())).or_insert_with(|| Tracker::new(now));
+            let tr = self
+                .trackers
+                .entry((RuleId::D005, subject.clone()))
+                .or_insert_with(|| Tracker::new(now));
             tr.last_seen_ms = tr.last_seen_ms.max(now);
             if tr.last_exit_key == Some(dedupe_key) {
                 return;
@@ -687,9 +705,13 @@ impl DiagEngine {
             tr.last_exit_key = Some(dedupe_key);
             let mut ev = Evidence::new();
             ev.push("oom_killed", "true");
-            ev.push("exit_code", exit_code.map_or_else(|| "?".into(), |c| c.to_string()));
+            ev.push(
+                "exit_code",
+                exit_code.map_or_else(|| "?".into(), |c| c.to_string()),
+            );
             ev.push("source", source);
-            open_finding(&mut self.timeline, 
+            open_finding(
+                &mut self.timeline,
                 cfg,
                 tr,
                 RuleId::D005,
@@ -714,7 +736,10 @@ impl DiagEngine {
             if !cfg.rule_enabled("D005") {
                 return;
             }
-            let tr = self.trackers.entry((RuleId::D005, subject.clone())).or_insert_with(|| Tracker::new(now));
+            let tr = self
+                .trackers
+                .entry((RuleId::D005, subject.clone()))
+                .or_insert_with(|| Tracker::new(now));
             tr.last_seen_ms = tr.last_seen_ms.max(now);
             if tr.last_exit_key == Some(dedupe_key) {
                 return;
@@ -724,7 +749,8 @@ impl DiagEngine {
             ev.push("exit_code", code);
             ev.push("oom_killed", "false");
             ev.push("note", "possible signal termination");
-            open_finding(&mut self.timeline, 
+            open_finding(
+                &mut self.timeline,
                 cfg,
                 tr,
                 RuleId::D005,
@@ -742,7 +768,10 @@ impl DiagEngine {
         if !cfg.rule_enabled("D008") {
             return;
         }
-        let tr = self.trackers.entry((RuleId::D008, subject.clone())).or_insert_with(|| Tracker::new(now));
+        let tr = self
+            .trackers
+            .entry((RuleId::D008, subject.clone()))
+            .or_insert_with(|| Tracker::new(now));
         tr.last_seen_ms = tr.last_seen_ms.max(now);
         if tr.last_exit_key == Some(dedupe_key) {
             return;
@@ -753,7 +782,8 @@ impl DiagEngine {
         ev.push("exit_code", code);
         ev.push("oom_killed", "false");
         ev.push("source", source);
-        open_finding(&mut self.timeline, 
+        open_finding(
+            &mut self.timeline,
             cfg,
             tr,
             RuleId::D008,
@@ -823,16 +853,16 @@ impl DiagEngine {
                 if sample.stale {
                     continue;
                 }
-                if let (Some(pct), Some(limit)) = (sample.mem_pct, sample.mem_limit) {
-                    if limit > 0 {
-                        if tr.is_none() {
-                            tr = Some(self.tracker(RuleId::D003, subject.clone(), now));
-                        }
-                        let tr = tr.as_mut().expect("tracker resolved above");
-                        push_sample(tr, sample.at_ms, f64::from(pct));
-                        tr.last_mem_pct = Some(pct);
-                        tr.last_mem_used = sample.mem_used;
+                if let (Some(pct), Some(limit)) = (sample.mem_pct, sample.mem_limit)
+                    && limit > 0
+                {
+                    if tr.is_none() {
+                        tr = Some(self.tracker(RuleId::D003, subject.clone(), now));
                     }
+                    let tr = tr.as_mut().expect("tracker resolved above");
+                    push_sample(tr, sample.at_ms, f64::from(pct));
+                    tr.last_mem_pct = Some(pct);
+                    tr.last_mem_used = sample.mem_used;
                 }
             }
         }
@@ -842,17 +872,17 @@ impl DiagEngine {
                 if sample.stale {
                     continue;
                 }
-                if let (Some(used), Some(limit)) = (sample.mem_used, sample.mem_limit) {
-                    if limit > 0 {
-                        if tr.is_none() {
-                            tr = Some(self.tracker(RuleId::D004, subject.clone(), now));
-                        }
-                        let tr = tr.as_mut().expect("tracker resolved above");
-                        push_sample(tr, sample.at_ms, used as f64);
-                        tr.peak_mem = tr.peak_mem.max(used as f64);
-                        tr.last_mem_used = Some(used);
-                        tr.last_mem_pct = sample.mem_pct;
+                if let (Some(used), Some(limit)) = (sample.mem_used, sample.mem_limit)
+                    && limit > 0
+                {
+                    if tr.is_none() {
+                        tr = Some(self.tracker(RuleId::D004, subject.clone(), now));
                     }
+                    let tr = tr.as_mut().expect("tracker resolved above");
+                    push_sample(tr, sample.at_ms, used as f64);
+                    tr.peak_mem = tr.peak_mem.max(used as f64);
+                    tr.last_mem_used = Some(used);
+                    tr.last_mem_pct = sample.mem_pct;
                 }
             }
         }
@@ -958,10 +988,20 @@ impl DiagEngine {
         }
 
         // D005 recovery: container restarted and healthy.
-        if healthy_running_seen && cfg.rule_enabled("D005") {
-            if let Some(tr) = self.trackers.get_mut(&(RuleId::D005, subject.clone())) {
-                resolve_finding(&mut self.timeline, cfg, tr, RuleId::D005, &subject, now, 60_000, out);
-            }
+        if healthy_running_seen
+            && cfg.rule_enabled("D005")
+            && let Some(tr) = self.trackers.get_mut(&(RuleId::D005, subject.clone()))
+        {
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                RuleId::D005,
+                &subject,
+                now,
+                60_000,
+                out,
+            );
         }
 
         // Per-rule evaluations for this container.
@@ -1009,7 +1049,8 @@ impl DiagEngine {
                 ev.push("samples", breach_n);
                 ev.push("window_s", 30);
                 let title = rule.title();
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     rule,
@@ -1027,7 +1068,16 @@ impl DiagEngine {
         }
         let clear_n = tail_count(&tr.series, |v| v < f64::from(cfg.cpu_recovery_pct));
         if clear_n >= 10 {
-            resolve_finding(&mut self.timeline, cfg, tr, rule, subject, now, 120_000, out);
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                rule,
+                subject,
+                now,
+                120_000,
+                out,
+            );
         } else if breach_n > 0 {
             // Refresh evidence/occurrences silently while breaching.
             if let Some(f) = &mut tr.open {
@@ -1060,7 +1110,16 @@ impl DiagEngine {
         };
         if unlimited_now {
             tr.series.clear();
-            resolve_finding(&mut self.timeline, cfg, tr, RuleId::D003, subject, now, 120_000, out);
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                RuleId::D003,
+                subject,
+                now,
+                120_000,
+                out,
+            );
             return;
         }
         prune(&mut tr.series, now, 15_000);
@@ -1086,7 +1145,8 @@ impl DiagEngine {
                 ev.push("warn_pct", 85);
                 ev.push("crit_pct", 95);
                 ev.push("samples", breach_n);
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     RuleId::D003,
@@ -1104,7 +1164,16 @@ impl DiagEngine {
         }
         let clear_n = tail_count(&tr.series, |v| v < 80.0);
         if clear_n >= 10 {
-            resolve_finding(&mut self.timeline, cfg, tr, RuleId::D003, subject, now, 120_000, out);
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                RuleId::D003,
+                subject,
+                now,
+                120_000,
+                out,
+            );
             return;
         }
         // Escalation warn -> crit at >= 95 % while breaching.
@@ -1119,7 +1188,8 @@ impl DiagEngine {
                 ev.push("warn_pct", 85);
                 ev.push("crit_pct", 95);
                 ev.push("samples", breach_n);
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     RuleId::D003,
@@ -1157,7 +1227,16 @@ impl DiagEngine {
             let dropped = tr.peak_mem > 0.0 && latest <= 0.8 * tr.peak_mem;
             let slope_ok = recent_slope_nonpositive(&tr.series, 10);
             if dropped && slope_ok {
-                resolve_finding(&mut self.timeline, cfg, tr, RuleId::D004, subject, now, 300_000, out);
+                resolve_finding(
+                    &mut self.timeline,
+                    cfg,
+                    tr,
+                    RuleId::D004,
+                    subject,
+                    now,
+                    300_000,
+                    out,
+                );
                 if let Some(tr) = self.trackers.get_mut(&key) {
                     tr.peak_mem = 0.0;
                 }
@@ -1168,7 +1247,8 @@ impl DiagEngine {
             if pct >= 85.0 {
                 let mut ev = leak_evidence(tr, 0.0);
                 ev.push("mem_pct", format!("{pct:.1}"));
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     RuleId::D004,
@@ -1196,7 +1276,8 @@ impl DiagEngine {
         };
         let mut ev = leak_evidence(tr, tr.last_mem_pct.unwrap_or(0.0));
         ev.push("growth_pct", format!("{growth_pct:.1}"));
-        open_finding(&mut self.timeline, 
+        open_finding(
+            &mut self.timeline,
             cfg,
             tr,
             RuleId::D004,
@@ -1239,7 +1320,8 @@ impl DiagEngine {
                 if let Some(restarts) = tr.last_restart_count {
                     ev.push("restart_count", restarts);
                 }
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     RuleId::D006,
@@ -1257,7 +1339,16 @@ impl DiagEngine {
             // Recovery: the trailing 600 s window no longer contains the
             // >= 3 restart pattern (PRD "none in 600 s" read with the
             // §5.1 scenario, where D006 closes after the burst passes).
-            resolve_finding(&mut self.timeline, cfg, tr, RuleId::D006, &subject, now, 300_000, out);
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                RuleId::D006,
+                &subject,
+                now,
+                300_000,
+                out,
+            );
         } else if let Some(f) = &mut tr.open {
             f.last_seen_ms = now;
             f.occurrences += 1;
@@ -1280,7 +1371,8 @@ impl DiagEngine {
                 let mut ev = Evidence::new();
                 ev.push("health", "unhealthy");
                 ev.push("consecutive", tr.unhealthy_streak);
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     RuleId::D007,
@@ -1297,7 +1389,16 @@ impl DiagEngine {
             return;
         }
         if tr.healthy_streak >= 3 {
-            resolve_finding(&mut self.timeline, cfg, tr, RuleId::D007, subject, now, 120_000, out);
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                RuleId::D007,
+                subject,
+                now,
+                120_000,
+                out,
+            );
         } else if let Some(f) = &mut tr.open {
             f.last_seen_ms = now;
             f.occurrences += 1;
@@ -1327,7 +1428,16 @@ impl DiagEngine {
                 .running_since
                 .is_some_and(|since| now.saturating_sub(since) >= 60_000);
         if recovered {
-            resolve_finding(&mut self.timeline, cfg, tr, RuleId::D008, &subject, now, 120_000, out);
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                RuleId::D008,
+                &subject,
+                now,
+                120_000,
+                out,
+            );
         }
     }
 
@@ -1369,7 +1479,8 @@ impl DiagEngine {
                 let latest = tr.series.back().map_or(0.0, |(_, v)| *v);
                 let severity = severity_of(latest).unwrap_or(Severity::Warn);
                 let ev = evidence(tr);
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     RuleId::D009,
@@ -1387,14 +1498,24 @@ impl DiagEngine {
         }
         let clear_n = tail_count(&tr.series, |v| v < 80.0);
         if clear_n >= 10 {
-            resolve_finding(&mut self.timeline, cfg, tr, RuleId::D009, subject, now, 600_000, out);
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                RuleId::D009,
+                subject,
+                now,
+                600_000,
+                out,
+            );
             return;
         }
         if breach_n > 0 {
             let latest = tr.series.back().map_or(0.0, |(_, v)| *v);
             if let Some(severity) = severity_of(latest) {
                 let ev = evidence(tr);
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     RuleId::D009,
@@ -1449,7 +1570,8 @@ impl DiagEngine {
         if tr.open.is_none() {
             if breach_n >= 60 {
                 let ev = evidence(tr);
-                open_finding(&mut self.timeline, 
+                open_finding(
+                    &mut self.timeline,
                     cfg,
                     tr,
                     RuleId::D010,
@@ -1465,13 +1587,18 @@ impl DiagEngine {
             }
             return;
         }
-        let clear_n = pairs
-            .iter()
-            .rev()
-            .take_while(|(c, m)| !low(*c, *m))
-            .count();
+        let clear_n = pairs.iter().rev().take_while(|(c, m)| !low(*c, *m)).count();
         if clear_n >= 10 {
-            resolve_finding(&mut self.timeline, cfg, tr, RuleId::D010, subject, now, 3_600_000, out);
+            resolve_finding(
+                &mut self.timeline,
+                cfg,
+                tr,
+                RuleId::D010,
+                subject,
+                now,
+                3_600_000,
+                out,
+            );
         } else if let Some(f) = &mut tr.open {
             f.last_seen_ms = now;
             f.occurrences += 1;
@@ -1500,20 +1627,30 @@ impl DiagEngine {
             (t.open.is_some(), t.last_seen_ms)
         });
         for (rule, subject) in candidates.into_iter().take(excess) {
-            if let Some(tr) = self.trackers.get_mut(&(rule, subject.clone())) {
-                if tr.open.is_some() {
-                    let cooldown = cooldown_ms(rule);
-                    resolve_finding(&mut self.timeline, cfg, tr, rule, &subject, now, cooldown, out);
-                }
+            if let Some(tr) = self.trackers.get_mut(&(rule, subject.clone()))
+                && tr.open.is_some()
+            {
+                let cooldown = cooldown_ms(rule);
+                resolve_finding(
+                    &mut self.timeline,
+                    cfg,
+                    tr,
+                    rule,
+                    &subject,
+                    now,
+                    cooldown,
+                    out,
+                );
             }
             self.trackers.remove(&(rule, subject));
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_timeline(
-timeline: &mut VecDeque<TimelineEntry>,
-cfg: &DiagConfig,
+    timeline: &mut VecDeque<TimelineEntry>,
+    cfg: &DiagConfig,
     at_ms: u64,
     rule: RuleId,
     subject: &Subject,
@@ -1532,7 +1669,7 @@ cfg: &DiagConfig,
     });
     let cap = cfg.timeline_max.max(1);
     while timeline.len() > cap {
-    timeline.pop_front();
+        timeline.pop_front();
     }
 }
 
@@ -1540,8 +1677,8 @@ cfg: &DiagConfig,
 /// Returns true when a delta was emitted.
 #[allow(clippy::too_many_arguments)]
 fn open_finding(
-timeline: &mut VecDeque<TimelineEntry>,
-cfg: &DiagConfig,
+    timeline: &mut VecDeque<TimelineEntry>,
+    cfg: &DiagConfig,
     tr: &mut Tracker,
     rule: RuleId,
     subject: &Subject,
@@ -1550,10 +1687,10 @@ cfg: &DiagConfig,
     title: &str,
     evidence: Evidence,
     now: u64,
-_cooldown_ms: u64,
-out: &mut Vec<FindingDelta>,
+    _cooldown_ms: u64,
+    out: &mut Vec<FindingDelta>,
 ) -> bool {
-match &mut tr.open {
+    match &mut tr.open {
         None => {
             if now < tr.cooldown_until {
                 return false;
@@ -1570,7 +1707,8 @@ match &mut tr.open {
                 occurrences: 1,
             };
             tr.open = Some(finding.clone());
-            push_timeline(timeline, 
+            push_timeline(
+                timeline,
                 cfg,
                 now,
                 rule,
@@ -1590,7 +1728,8 @@ match &mut tr.open {
                 existing.severity = severity;
                 existing.observedness = observedness;
                 let finding = existing.clone();
-                push_timeline(timeline, 
+                push_timeline(
+                    timeline,
                     cfg,
                     now,
                     rule,
@@ -1608,9 +1747,10 @@ match &mut tr.open {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_finding(
-timeline: &mut VecDeque<TimelineEntry>,
-cfg: &DiagConfig,
+    timeline: &mut VecDeque<TimelineEntry>,
+    cfg: &DiagConfig,
     tr: &mut Tracker,
     rule: RuleId,
     subject: &Subject,
@@ -1620,7 +1760,8 @@ cfg: &DiagConfig,
 ) -> bool {
     if let Some(finding) = tr.open.take() {
         tr.cooldown_until = now.saturating_add(cooldown_ms);
-        push_timeline(timeline, 
+        push_timeline(
+            timeline,
             cfg,
             now,
             rule,
@@ -1683,14 +1824,14 @@ fn tail_count(series: &Series, pred: impl Fn(f64) -> bool) -> usize {
 
 fn ingest_restart_count(tr: &mut Tracker, sample: &ContainerSample) {
     if let Some(current) = sample.restarts {
-        if let Some(prev) = tr.last_restart_count {
-            if current > prev {
-                // Cap burst inserts per sample (counters can't jump far
-                // between stats polls; a huge jump is still a storm).
-                let delta = (current - prev).min(16);
-                for _ in 0..delta {
-                    tr.restarts_at.push_back(sample.at_ms);
-                }
+        if let Some(prev) = tr.last_restart_count
+            && current > prev
+        {
+            // Cap burst inserts per sample (counters can't jump far
+            // between stats polls; a huge jump is still a storm).
+            let delta = (current - prev).min(16);
+            for _ in 0..delta {
+                tr.restarts_at.push_back(sample.at_ms);
             }
         }
         // First sighting is a baseline, not a burst.

@@ -8,8 +8,8 @@ use std::{collections::HashMap, sync::Mutex};
 use crate::{app::state::ContainerId, clock::UnixMs};
 
 use super::{
-    short_id, ContainerInfo, ContainerStatsRaw, Engine, EngineError, EngineFuture, EngineInfo,
-    LifecycleEvent, LogFeedChunk, LogStream,
+    ContainerInfo, ContainerStatsRaw, Engine, EngineError, EngineFuture, EngineInfo,
+    LifecycleEvent, LogFeedChunk, LogStream, short_id,
 };
 
 #[derive(Default)]
@@ -222,10 +222,7 @@ impl Engine for MockEngine {
         })
     }
 
-    fn inspect_container<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerInfo> {
+    fn inspect_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerInfo> {
         Box::pin(async move {
             let mut state = self.lock();
             if let Some(error) = Self::enter(&mut state, "inspect_container") {
@@ -241,10 +238,7 @@ impl Engine for MockEngine {
         })
     }
 
-    fn stats_once<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerStatsRaw> {
+    fn stats_once<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerStatsRaw> {
         Box::pin(async move {
             let mut state = self.lock();
             if let Some(error) = Self::enter(&mut state, "stats_once") {
@@ -272,7 +266,8 @@ impl Engine for MockEngine {
                 .iter()
                 .filter(|event| {
                     let at = event.at_unix_ms;
-                    let after_since = since_unix_ms.is_none_or(|since| at.is_none_or(|t| t > since));
+                    let after_since =
+                        since_unix_ms.is_none_or(|since| at.is_none_or(|t| t > since));
                     let before_until = at.is_none_or(|t| t <= until_unix_ms);
                     after_since && before_until
                 })
@@ -300,10 +295,13 @@ impl Engine for MockEngine {
         } else {
             let items: std::collections::VecDeque<Result<LogFeedChunk, EngineError>> =
                 chunks.into_iter().map(Ok).collect();
-            Box::pin(futures_util::stream::unfold(items, move |mut items| async move {
-                tokio::time::sleep(delay).await;
-                items.pop_front().map(|item| (item, items))
-            }))
+            Box::pin(futures_util::stream::unfold(
+                items,
+                move |mut items| async move {
+                    tokio::time::sleep(delay).await;
+                    items.pop_front().map(|item| (item, items))
+                },
+            ))
         };
         if hang {
             Box::pin(base.chain(futures_util::stream::pending()))
@@ -418,7 +416,10 @@ mod tests {
                 at_unix_ms: Some(5_000),
             },
         ]);
-        let got = engine.events_since(Some(2_000), 6_000).await.expect("events");
+        let got = engine
+            .events_since(Some(2_000), 6_000)
+            .await
+            .expect("events");
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].exit_code, Some(1));
     }

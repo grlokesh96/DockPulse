@@ -23,11 +23,7 @@ pub enum ParseError {
     /// `kind` is not one of the schema kinds; the reader skips + counts.
     /// `seq`/`t_ms` are still delivered so sequence-gap accounting stays
     /// exact across skipped lines.
-    UnknownKind {
-        kind: String,
-        seq: u64,
-        t_ms: u64,
-    },
+    UnknownKind { kind: String, seq: u64, t_ms: u64 },
     /// A known kind (or the envelope) is malformed; messages never echo
     /// line content (recordings are treated as untrusted input).
     Corrupt(String),
@@ -246,9 +242,7 @@ pub fn approx_bytes(event: &RecordEvent) -> usize {
         v.as_ref().map_or(0, |x| x.len() + 4)
     }
     match event {
-        RecordEvent::Header(h) => {
-            160 + h.tool_version.len() + s(&h.host.os) + s(&h.host.hostname)
-        }
+        RecordEvent::Header(h) => 160 + h.tool_version.len() + s(&h.host.os) + s(&h.host.hostname),
         RecordEvent::HostMetric(_) => 128,
         RecordEvent::Inventory(b) => {
             32 + b
@@ -271,8 +265,7 @@ pub fn approx_bytes(event: &RecordEvent) -> usize {
             96 + b.rule.len()
                 + b.subject.len()
                 + b.title.len()
-                + b
-                    .evidence
+                + b.evidence
                     .iter()
                     .map(|(k, v)| k.len() + v.len() + 4)
                     .sum::<usize>()
@@ -305,7 +298,7 @@ fn num_f32(v: f32) -> Option<Value> {
     // `1.600000023841858`); `from_f64` rejects NaN/Infinity, which
     // become omitted fields.
     let rounded = (f64::from(v) * 1000.0).round() / 1000.0;
-    Number::from_f64(rounded).map(|n| Value::Number(n))
+    Number::from_f64(rounded).map(Value::Number)
 }
 
 fn put_opt_f32(map: &mut Map<String, Value>, key: &str, v: Option<f32>) {
@@ -540,9 +533,10 @@ fn req_id12(map: &Map<String, Value>) -> Result<String, ParseError> {
 /// `UnknownKind` is skipped+counted, `Corrupt` is fatal except as a
 /// truncated tail, `UnsupportedVersion` is fatal on the header line.
 pub fn parse_line(line: &str) -> Result<RecordEnvelope, ParseError> {
-    let value: Value = serde_json::from_str(line)
-        .map_err(|_| corrupt("line is not valid JSON"))?;
-    let map = value.as_object().ok_or_else(|| corrupt("line is not an object"))?;
+    let value: Value = serde_json::from_str(line).map_err(|_| corrupt("line is not valid JSON"))?;
+    let map = value
+        .as_object()
+        .ok_or_else(|| corrupt("line is not an object"))?;
 
     // Version gate: absent `v` is corrupt; a different `v` is unsupported
     // so callers can distinguish "future schema" from garbage.
@@ -691,7 +685,9 @@ fn parse_inventory(map: &Map<String, Value>) -> Result<InventoryBody, ParseError
     // Bounded containers per inventory line (reader-side defence).
     let mut containers = Vec::with_capacity(items.len().min(1024));
     for item in items.iter().take(1024) {
-        let c = item.as_object().ok_or_else(|| corrupt("inventory entry not object"))?;
+        let c = item
+            .as_object()
+            .ok_or_else(|| corrupt("inventory entry not object"))?;
         let id12 = req_id12(c)?;
         let ports = match c.get("ports") {
             None | Some(Value::Null) => Vec::new(),
@@ -714,9 +710,10 @@ fn parse_inventory(map: &Map<String, Value>) -> Result<InventoryBody, ParseError
             started_at_ms: opt_u64(c, "started_at_ms"),
             mem_limit: opt_u64(c, "mem_limit"),
             restart_count: opt_u64(c, "restart_count").unwrap_or(0),
-            exit_code: c.get("exit_code").and_then(Value::as_i64).and_then(|v| {
-                i32::try_from(v).ok()
-            }),
+            exit_code: c
+                .get("exit_code")
+                .and_then(Value::as_i64)
+                .and_then(|v| i32::try_from(v).ok()),
             oom_killed: c
                 .get("oom_killed")
                 .and_then(Value::as_bool)
@@ -751,9 +748,10 @@ fn parse_lifecycle(map: &Map<String, Value>) -> Result<LifecycleBody, ParseError
     Ok(LifecycleBody {
         id12: req_id12(map)?,
         event,
-        exit_code: map.get("exit_code").and_then(Value::as_i64).and_then(|v| {
-            i32::try_from(v).ok()
-        }),
+        exit_code: map
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok()),
         oom_killed: map.get("oom_killed").and_then(Value::as_bool),
         health: opt_string(map, "health"),
         at_ms: req_u64(map, "at_ms")?,
@@ -771,12 +769,7 @@ fn parse_finding(map: &Map<String, Value>) -> Result<FindingBody, ParseError> {
             .iter()
             .take(8)
             .map(|(k, v)| {
-                let clipped: String = v
-                    .as_str()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(64)
-                    .collect();
+                let clipped: String = v.as_str().unwrap_or_default().chars().take(64).collect();
                 (k.clone(), clipped)
             })
             .collect(),

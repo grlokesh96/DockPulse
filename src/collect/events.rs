@@ -36,7 +36,7 @@ mod tests {
     use super::*;
     use crate::{
         app::state::ContainerId,
-        engine::{mock::MockEngine, LifecycleAction},
+        engine::{LifecycleAction, mock::MockEngine},
     };
 
     fn died(id: &str, at: u64) -> LifecycleEvent {

@@ -7,18 +7,18 @@
 use std::{io::ErrorKind, sync::Arc, time::Duration};
 
 use bollard::{
+    ClientVersion, Docker,
     container::LogOutput,
     errors::Error as BollardError,
     query_parameters::{EventsOptions, ListContainersOptions, LogsOptions, StatsOptions},
-    ClientVersion, Docker,
 };
 use futures_util::StreamExt;
 
 use crate::app::state::ContainerId;
 
 use super::{
-    dto, endpoint::Endpoint, ContainerInfo, ContainerStatsRaw, Engine, EngineError,
-    EngineFuture, EngineInfo, LifecycleEvent, LogFeedChunk, LogStream, LogStreamKind,
+    ContainerInfo, ContainerStatsRaw, Engine, EngineError, EngineFuture, EngineInfo,
+    LifecycleEvent, LogFeedChunk, LogStream, LogStreamKind, dto, endpoint::Endpoint,
 };
 
 /// Seconds handed to Bollard for both connect and per-request timeouts. The
@@ -81,12 +81,8 @@ fn connect_raw(endpoint: &Endpoint) -> Result<Docker, EngineError> {
         Endpoint::NamedPipe(addr) => {
             #[cfg(windows)]
             {
-                Docker::connect_with_named_pipe(
-                    addr,
-                    REQUEST_TIMEOUT_SECS,
-                    &MIN_CLIENT_VERSION,
-                )
-                .map_err(map_error)
+                Docker::connect_with_named_pipe(addr, REQUEST_TIMEOUT_SECS, &MIN_CLIENT_VERSION)
+                    .map_err(map_error)
             }
             #[cfg(not(windows))]
             {
@@ -130,7 +126,6 @@ impl DockerEngine {
             )),
         }
     }
-
 }
 
 impl Engine for DockerEngine {
@@ -160,20 +155,17 @@ impl Engine for DockerEngine {
             for summary in &summaries {
                 // Unserializable/malformed entries are skipped individually;
                 // one bad container must not blank the whole inventory.
-                if let Ok(value) = serde_json::to_value(summary) {
-                    if let Some(info) = dto::container_from_list(&value) {
-                        out.push(info);
-                    }
+                if let Ok(value) = serde_json::to_value(summary)
+                    && let Some(info) = dto::container_from_list(&value)
+                {
+                    out.push(info);
                 }
             }
             Ok(out)
         })
     }
 
-    fn inspect_container<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerInfo> {
+    fn inspect_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerInfo> {
         Box::pin(async move {
             let inspected = self
                 .docker
@@ -189,10 +181,7 @@ impl Engine for DockerEngine {
         })
     }
 
-    fn stats_once<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerStatsRaw> {
+    fn stats_once<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerStatsRaw> {
         Box::pin(async move {
             let value = Self::stats_json(&self.docker, &id.0).await?;
             Ok(dto::stats_from_response(&value, id))
@@ -217,12 +206,12 @@ impl Engine for DockerEngine {
             while let Some(item) = stream.next().await {
                 match item {
                     Ok(message) => {
-                        if let Ok(value) = serde_json::to_value(&message) {
-                            if let Some(event) = dto::event_from_message(&value) {
-                                out.push(event);
-                                if out.len() >= MAX_EVENTS_PER_POLL {
-                                    break;
-                                }
+                        if let Ok(value) = serde_json::to_value(&message)
+                            && let Some(event) = dto::event_from_message(&value)
+                        {
+                            out.push(event);
+                            if out.len() >= MAX_EVENTS_PER_POLL {
+                                break;
                             }
                         }
                     }
@@ -272,7 +261,10 @@ impl Engine for DockerEngine {
     fn start_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ()> {
         Box::pin(async move {
             self.docker
-                .start_container(&id.0, None::<bollard::query_parameters::StartContainerOptions>)
+                .start_container(
+                    &id.0,
+                    None::<bollard::query_parameters::StartContainerOptions>,
+                )
                 .await
                 .map_err(map_error)?;
             Ok(())
@@ -282,7 +274,10 @@ impl Engine for DockerEngine {
     fn stop_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ()> {
         Box::pin(async move {
             self.docker
-                .stop_container(&id.0, None::<bollard::query_parameters::StopContainerOptions>)
+                .stop_container(
+                    &id.0,
+                    None::<bollard::query_parameters::StopContainerOptions>,
+                )
                 .await
                 .map_err(map_error)?;
             Ok(())
@@ -292,7 +287,10 @@ impl Engine for DockerEngine {
     fn restart_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ()> {
         Box::pin(async move {
             self.docker
-                .restart_container(&id.0, None::<bollard::query_parameters::RestartContainerOptions>)
+                .restart_container(
+                    &id.0,
+                    None::<bollard::query_parameters::RestartContainerOptions>,
+                )
                 .await
                 .map_err(map_error)?;
             Ok(())
@@ -308,17 +306,13 @@ fn map_error(error: BollardError) -> EngineError {
     match error {
         E::SocketNotFoundError(_) => EngineError::Unavailable("socket not found".into()),
         E::IOError { err: io } => match io.kind() {
-            ErrorKind::PermissionDenied => {
-                EngineError::Forbidden("permission denied".into())
-            }
+            ErrorKind::PermissionDenied => EngineError::Forbidden("permission denied".into()),
             ErrorKind::TimedOut => EngineError::Timeout,
             ErrorKind::ConnectionRefused
             | ErrorKind::ConnectionReset
             | ErrorKind::ConnectionAborted
             | ErrorKind::BrokenPipe
-            | ErrorKind::NotFound => {
-                EngineError::Unavailable("connection failed".into())
-            }
+            | ErrorKind::NotFound => EngineError::Unavailable("connection failed".into()),
             _ => EngineError::Unavailable("io error".into()),
         },
         E::RequestTimeoutError => EngineError::Timeout,
@@ -330,9 +324,9 @@ fn map_error(error: BollardError) -> EngineError {
                 message: reason_phrase(status_code).to_owned(),
             },
         },
-        E::APIVersionParseError {} => EngineError::Incompatible(
-            "could not determine the daemon API version".into(),
-        ),
+        E::APIVersionParseError {} => {
+            EngineError::Incompatible("could not determine the daemon API version".into())
+        }
         E::UnsupportedURISchemeError { .. } => {
             EngineError::Incompatible("unsupported endpoint scheme".into())
         }
@@ -342,9 +336,7 @@ fn map_error(error: BollardError) -> EngineError {
         E::DockerStreamError { .. }
         | E::HyperResponseError { .. }
         | E::HyperLegacyError { .. }
-        | E::HttpClientError { .. } => {
-            EngineError::Unavailable("transport interrupted".into())
-        }
+        | E::HttpClientError { .. } => EngineError::Unavailable("transport interrupted".into()),
         _ => EngineError::Unavailable("engine request failed".into()),
     }
 }

@@ -46,8 +46,7 @@ impl ThemeChoice {
     /// Resolves `auto` via `COLORFGBG`; `NO_COLOR`/`TERM=dumb` always win,
     /// matching the Phase 01 theme semantics.
     pub fn resolve(self, env: &dyn Fn(&str) -> Option<String>) -> ThemeKind {
-        if env("NO_COLOR").is_some_and(|v| !v.is_empty())
-            || env("TERM").as_deref() == Some("dumb")
+        if env("NO_COLOR").is_some_and(|v| !v.is_empty()) || env("TERM").as_deref() == Some("dumb")
         {
             return ThemeKind::NoColor;
         }
@@ -302,8 +301,10 @@ mod tests {
 
     #[test]
     fn describe_redacts_host_credentials() {
-        let mut config = Config::default();
-        config.host = Some("tcp://user:s3cret@127.0.0.1:2375".to_owned());
+        let config = Config {
+            host: Some("tcp://user:s3cret@127.0.0.1:2375".to_owned()),
+            ..Config::default()
+        };
         let shown = config.describe();
         assert!(!shown.contains("s3cret"), "{shown}");
         assert!(shown.contains("127.0.0.1:2375"), "{shown}");

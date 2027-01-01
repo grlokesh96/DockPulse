@@ -7,10 +7,12 @@ Status vocabulary, used strictly:
 - **unverified** — expected to work but nobody has run it.
 - **unsupported** — will not work; documented with the reason.
 
-Today: **Linux x86_64 is the only verified platform** (Phases 00–02; Phase 02
-PTY verification ran in an Alpine/musl container on x86_64)
-`[verified: PROGRESS.md]`. Windows and macOS are planned. No Windows/macOS
-performance or terminal claim exists yet.
+Today (v1.0.0 release candidate): **Linux x86_64 is the only platform with
+local interactive verification** (Phases 00–09; PTY verification ran in an
+Alpine/musl container on x86_64) `[verified: PROGRESS.md]`. Windows and
+macOS are build-and-test verified in CI once the release PR's CI run is
+green; their manual interactive-terminal checklist remains unverified.
+No Windows/macOS performance claim exists.
 
 ---
 
@@ -119,10 +121,10 @@ Run on each Tier-1 platform before a release is called stable. Results go into
 
 | Platform | Artefact | Status |
 |----------|----------|--------|
-| Linux x64/arm64 | `.tar.gz` + `SHA256SUMS` | planned |
-| Windows x64 | `.zip` (no installer) | planned |
-| macOS arm64/x64 | `.tar.gz` (no `.pkg`, no notarisation initially) | planned |
-| Any | `cargo install --locked --path .` | planned |
+| Linux x64/arm64 | `.tar.gz` + `SHA256SUMS` + SBOM | candidate-built by `release.yml` |
+| Windows x64 | `.zip` (no installer) + `SHA256SUMS` + SBOM | candidate-built by `release.yml` |
+| macOS arm64/x64 | `.tar.gz` (no `.pkg`, no notarisation) + `SHA256SUMS` + SBOM | candidate-built by `release.yml` |
+| Any | `cargo install --locked --path .` | supported (needs Rust 1.95+) |
 | Homebrew tap / Scoop / AUR | manifests | stretch |
 | Container image (`docker run --rm -it -v /var/run/docker.sock:/var/run/docker.sock:ro`) | documented convenience, not primary | stretch; read-only mount emphasised |
 

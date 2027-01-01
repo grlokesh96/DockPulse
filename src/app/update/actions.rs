@@ -11,7 +11,7 @@
 //! mutation is sent (see `crate::actions`).
 
 use crate::{
-    actions::{plan, ActionKind, ActionOutcome, ActionRequest, ActionResultKind},
+    actions::{ActionKind, ActionOutcome, ActionRequest, ActionResultKind, plan},
     app::{
         event::{Changed, Effect},
         state::{AppState, Overlay, Severity},
@@ -188,19 +188,18 @@ pub fn cancel_pending(state: &mut AppState, reason: &str, notice: &str) -> Chang
 /// has passed is closed and audited exactly like a cancel. Returns
 /// the effects to merge into the tick's `Changed`.
 pub fn expire_stale_confirmation(state: &mut AppState) -> Vec<Effect> {
-    if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. })) {
-        if state
+    if matches!(state.ui.overlay, Some(Overlay::ConfirmAction { .. }))
+        && state
             .pending_action
             .as_ref()
             .is_some_and(|request| request.is_expired(state.now))
-        {
-            let changed = cancel_pending(
-                state,
-                "expired",
-                "action confirmation expired; nothing was done",
-            );
-            return changed.effects;
-        }
+    {
+        let changed = cancel_pending(
+            state,
+            "expired",
+            "action confirmation expired; nothing was done",
+        );
+        return changed.effects;
     }
     Vec::new()
 }
@@ -224,7 +223,10 @@ pub fn apply_action_result(state: &mut AppState, outcome: ActionOutcome) -> Chan
             Severity::Warn,
         ),
         ActionResultKind::Failed => (
-            format!("action failed: {}", reason_phrase(outcome.reason.as_deref())),
+            format!(
+                "action failed: {}",
+                reason_phrase(outcome.reason.as_deref())
+            ),
             Severity::Crit,
         ),
     };

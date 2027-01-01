@@ -69,7 +69,12 @@ fn feed_events(
     engine.evaluate(&inputs, cfg, now)
 }
 
-fn event(id: &ContainerId, action: LifecycleAction, exit_code: Option<i32>, oom: bool) -> LifecycleEvent {
+fn event(
+    id: &ContainerId,
+    action: LifecycleAction,
+    exit_code: Option<i32>,
+    oom: bool,
+) -> LifecycleEvent {
     LifecycleEvent {
         epoch: 1,
         id: id.clone(),
@@ -80,7 +85,7 @@ fn event(id: &ContainerId, action: LifecycleAction, exit_code: Option<i32>, oom:
     }
 }
 
-fn opened<'a>(deltas: &'a [FindingDelta], rule: RuleId) -> Vec<&'a dockpulse::diag::Finding> {
+fn opened(deltas: &[FindingDelta], rule: RuleId) -> Vec<&dockpulse::diag::Finding> {
     deltas
         .iter()
         .filter_map(|d| match d {
@@ -125,10 +130,12 @@ fn exit_137_without_oom_flag_is_info_not_crit() {
         findings[0].evidence.snippet()
     );
     assert!(opened(&deltas, RuleId::D008).is_empty(), "{deltas:?}");
-    assert!(engine
-        .open_findings()
-        .iter()
-        .all(|f| f.severity != Severity::Crit));
+    assert!(
+        engine
+            .open_findings()
+            .iter()
+            .all(|f| f.severity != Severity::Crit)
+    );
 }
 
 #[test]
@@ -428,9 +435,7 @@ fn cooldown_suppresses_reopen() {
     let deltas = feed(&mut engine, &cfg, &id, again, 29_000);
     assert!(opened(&deltas, RuleId::D003).is_empty(), "{deltas:?}");
     // After cooldown (resolved at 19 s + 120 s = 139 s), breach reopens.
-    let later: Vec<_> = (140..150)
-        .map(|i| mem_sample(i * 1_000, 90.0))
-        .collect();
+    let later: Vec<_> = (140..150).map(|i| mem_sample(i * 1_000, 90.0)).collect();
     let deltas = feed(&mut engine, &cfg, &id, later, 149_000);
     assert_eq!(opened(&deltas, RuleId::D003).len(), 1, "{deltas:?}");
 }
@@ -520,10 +525,12 @@ fn leak_recovers_when_growth_stops_and_usage_drops() {
         let at = s.at_ms;
         feed(&mut engine, &cfg, &id, vec![s], at);
     }
-    assert!(engine
-        .open_findings()
-        .iter()
-        .any(|f| f.rule == RuleId::D004));
+    assert!(
+        engine
+            .open_findings()
+            .iter()
+            .any(|f| f.rule == RuleId::D004)
+    );
     // Usage drops to 310 MiB (<= 80 % of 400 peak) and stays flat.
     let mut resolved = false;
     for i in 31..=42u64 {
@@ -541,10 +548,12 @@ fn leak_recovers_when_growth_stops_and_usage_drops() {
             .any(|d| matches!(d, FindingDelta::Resolved(RuleId::D004, _)));
     }
     assert!(resolved, "D004 should resolve after drop + flat");
-    assert!(engine
-        .open_findings()
-        .iter()
-        .all(|f| f.rule != RuleId::D004));
+    assert!(
+        engine
+            .open_findings()
+            .iter()
+            .all(|f| f.rule != RuleId::D004)
+    );
 }
 
 #[test]
@@ -568,10 +577,12 @@ fn leak_escalates_to_warn_under_pressure() {
             ..sample(at)
         };
         let deltas = feed(&mut engine, &cfg, &id, vec![s], at);
-        escalated |= deltas.iter().any(|d| matches!(
-            d,
-            FindingDelta::Updated(f) if f.rule == RuleId::D004 && f.severity == Severity::Warn
-        ));
+        escalated |= deltas.iter().any(|d| {
+            matches!(
+                d,
+                FindingDelta::Updated(f) if f.rule == RuleId::D004 && f.severity == Severity::Warn
+            )
+        });
     }
     assert!(escalated, "D004 should escalate to warn at >= 85%");
 }
@@ -589,7 +600,13 @@ fn three_restarts_in_10min_fires_d006() {
     let id = cid("aaaa00001111");
     let mut all = Vec::new();
     for (at, count) in [(0, 0), (60_000, 1), (120_000, 2), (180_000, 3)] {
-        all.extend(feed(&mut engine, &cfg, &id, vec![restart_sample(at, count)], at));
+        all.extend(feed(
+            &mut engine,
+            &cfg,
+            &id,
+            vec![restart_sample(at, count)],
+            at,
+        ));
     }
     let findings = opened(&all, RuleId::D006);
     assert_eq!(findings.len(), 1, "{all:?}");
@@ -604,13 +621,21 @@ fn restart_after_cooldown_reopens() {
     for (at, count) in [(0, 0), (10_000, 1), (20_000, 2), (30_000, 3)] {
         feed(&mut engine, &cfg, &id, vec![restart_sample(at, count)], at);
     }
-    assert!(engine
-        .open_findings()
-        .iter()
-        .any(|f| f.rule == RuleId::D006));
+    assert!(
+        engine
+            .open_findings()
+            .iter()
+            .any(|f| f.rule == RuleId::D006)
+    );
     // At 640 s the trailing window no longer holds 3 restarts: resolves,
     // cooldown runs to 940 s.
-    let deltas = feed(&mut engine, &cfg, &id, vec![restart_sample(640_000, 3)], 640_000);
+    let deltas = feed(
+        &mut engine,
+        &cfg,
+        &id,
+        vec![restart_sample(640_000, 3)],
+        640_000,
+    );
     assert!(
         deltas
             .iter()
@@ -620,7 +645,13 @@ fn restart_after_cooldown_reopens() {
     // Three more restarts after cooldown reopen.
     let mut all = Vec::new();
     for (at, count) in [(950_000, 4), (960_000, 5), (970_000, 6)] {
-        all.extend(feed(&mut engine, &cfg, &id, vec![restart_sample(at, count)], at));
+        all.extend(feed(
+            &mut engine,
+            &cfg,
+            &id,
+            vec![restart_sample(at, count)],
+            at,
+        ));
     }
     assert_eq!(opened(&all, RuleId::D006).len(), 1, "{all:?}");
 }
@@ -898,7 +929,10 @@ fn evaluation_is_pure_and_repeatable() {
     let first = engine.evaluate(&inputs, &cfg, 19_000);
     assert_eq!(opened(&first, RuleId::D001).len(), 1);
     let second = engine.evaluate(&inputs, &cfg, 19_000);
-    assert!(second.is_empty(), "repeat evaluate must be a no-op: {second:?}");
+    assert!(
+        second.is_empty(),
+        "repeat evaluate must be a no-op: {second:?}"
+    );
 }
 
 #[test]

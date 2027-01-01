@@ -96,11 +96,7 @@ pub fn render_text(summary: &Summary) -> String {
 }
 
 fn display_name(c: &super::ContainerSummary) -> &str {
-    if c.name.is_empty() {
-        &c.id
-    } else {
-        &c.name
-    }
+    if c.name.is_empty() { &c.id } else { &c.name }
 }
 
 #[cfg(test)]

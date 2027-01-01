@@ -8,15 +8,18 @@ use std::time::Instant;
 use dockpulse::{
     app::state::ContainerId,
     engine::{
-        stats::{derive, PrevSample},
         ContainerStatsRaw,
+        stats::{PrevSample, derive},
     },
 };
 
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_502_977_953).wrapping_add(1);
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_502_977_953)
+            .wrapping_add(1);
         self.0 >> 11
     }
 }
@@ -28,7 +31,11 @@ fn raw(i: usize, lcg: &mut Lcg) -> (ContainerStatsRaw, PrevSample) {
     let raw = ContainerStatsRaw {
         id: ContainerId::new(&format!("{i:012x}")),
         read_at_unix_ms: 1_700_000_000_000,
-        cpu_total_ns: Some(if reset { cpu_prev / 2 } else { cpu_prev + 500_000_000 }),
+        cpu_total_ns: Some(if reset {
+            cpu_prev / 2
+        } else {
+            cpu_prev + 500_000_000
+        }),
         system_ns: Some(99_000_000_000 + lcg.next() % 1_000_000_000),
         online_cpus: Some(4),
         mem_usage: Some(50_000_000 + lcg.next() % 200_000_000),

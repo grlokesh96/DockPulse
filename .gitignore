@@ -1,3 +1,8 @@
 /target/
 **/*.rs.bk
 *.pdb
+
+# Release artefacts generated locally (CI uploads these as workflow artefacts)
+dockpulse.cdx.json
+SHA256SUMS
+bench-output.txt

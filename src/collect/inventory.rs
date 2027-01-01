@@ -61,8 +61,7 @@ pub async fn fetch_inventory(
         let futures = chunk.iter().map(|&index| {
             let id = listed[index].id.clone();
             async move {
-                let result =
-                    tokio::time::timeout(timeout, engine.inspect_container(&id)).await;
+                let result = tokio::time::timeout(timeout, engine.inspect_container(&id)).await;
                 (index, id, result)
             }
         });

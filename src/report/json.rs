@@ -134,8 +134,10 @@ pub fn render_json(summary: &Summary) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::{Completeness, ContainerSummary, FindingSummary, HostSummary, RecordingMeta, Summary};
     use crate::diag::Severity;
+    use crate::report::{
+        Completeness, ContainerSummary, FindingSummary, HostSummary, RecordingMeta, Summary,
+    };
 
     fn sample() -> Summary {
         Summary {

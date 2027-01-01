@@ -12,9 +12,7 @@ use dockpulse::{
     },
     cli::{Mode, Settings},
     config::DiagConfig,
-    diag::{
-        ContainerFeed, ContainerSample, DiagInputs, HealthObs, RuleId, Severity,
-    },
+    diag::{ContainerFeed, ContainerSample, DiagInputs, HealthObs, RuleId, Severity},
     engine::{ContainerInfo, LifecycleAction, LifecycleEvent},
     ui::{self, theme::ThemeKind},
 };
@@ -123,7 +121,12 @@ fn evaluate_into_state(state: &mut AppState, samples: Vec<ContainerSample>, now:
 /// Opens a D003 crit finding (96% memory) on the test container.
 fn open_crit(state: &mut AppState) {
     evaluate_into_state(state, mem_samples(0, 10, 96.0), 9_000);
-    assert_eq!(state.diag.worst_open_for(&state.containers.all_rows().next().unwrap().id), Some(Severity::Crit));
+    assert_eq!(
+        state
+            .diag
+            .worst_open_for(&state.containers.all_rows().next().unwrap().id),
+        Some(Severity::Crit)
+    );
 }
 
 #[test]
@@ -194,7 +197,10 @@ fn no_colour_mode_keeps_glyphs() {
     let mut state = state_with_container(ThemeKind::NoColor);
     open_crit(&mut state);
     let frame = render(&state, 160, 50);
-    assert!(frame.contains('\u{25cf}'), "glyph retained without colour: {frame}");
+    assert!(
+        frame.contains('\u{25cf}'),
+        "glyph retained without colour: {frame}"
+    );
     assert!(frame.contains("CRIT"), "{frame}");
 }
 
@@ -203,10 +209,7 @@ fn help_overlay_lists_diagnostic_keys() {
     let mut state = state_with_container(ThemeKind::Dark);
     update(
         &mut state,
-        AppEvent::Input(KeyEvent::new(
-            KeyCode::Char('?'),
-            KeyModifiers::SHIFT,
-        )),
+        AppEvent::Input(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT)),
     );
     let frame = render(&state, 160, 50);
     assert!(frame.contains("focus diagnostics"), "{frame}");
@@ -270,7 +273,8 @@ fn lifecycle_events_evaluate_immediately() {
     assert_eq!(state.diag_evals, before + 1, "immediate evaluation ran");
     let open = state.diag.open_findings();
     assert!(
-        open.iter().any(|f| f.rule == RuleId::D005 && f.severity == Severity::Crit),
+        open.iter()
+            .any(|f| f.rule == RuleId::D005 && f.severity == Severity::Crit),
         "{open:?}"
     );
 }
@@ -283,14 +287,19 @@ fn stats_samples_reach_the_engine_through_the_reducer() {
     // 20 sustained hot samples arriving as stats updates (1 s apart),
     // evaluated on the 5-tick cadence via Tick events.
     for i in 0..20u64 {
-        let mut metrics = dockpulse::engine::stats::ContainerMetrics::default();
-        metrics.cpu_pct = Some(95.0);
+        let metrics = dockpulse::engine::stats::ContainerMetrics {
+            cpu_pct: Some(95.0),
+            ..dockpulse::engine::stats::ContainerMetrics::default()
+        };
         update(
             &mut state,
             AppEvent::EngineStats {
                 epoch: 1,
                 at_ms: i * 1_000,
-                updates: vec![ContainerStatUpdate { id: id.clone(), metrics }],
+                updates: vec![ContainerStatUpdate {
+                    id: id.clone(),
+                    metrics,
+                }],
             },
         );
         update(&mut state, AppEvent::Tick(i * 1_000));

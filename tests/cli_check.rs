@@ -13,12 +13,12 @@ use std::{
 
 use dockpulse::{
     app::state::{ContainerId, ContainerState, Health},
-    check::{policy_outcome, CheckOptions, CheckSource},
+    check::{CheckOptions, CheckSource, policy_outcome},
     cli::{CheckFormat, FailOn, Mode, Settings},
     config::DiagConfig,
     engine::{
-        mock::MockEngine, ContainerInfo, ContainerStatsRaw, Engine, EngineError, EngineFuture,
-        EngineInfo, LifecycleEvent,
+        ContainerInfo, ContainerStatsRaw, Engine, EngineError, EngineFuture, EngineInfo,
+        LifecycleEvent, mock::MockEngine,
     },
     error::exit_status,
     ui::theme::ThemeKind,
@@ -157,7 +157,12 @@ fn check_from_demo_critical_violates_exit_1() {
         "--format",
         "json",
     ]);
-    assert_eq!(out.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(!out.stdout.contains(&0x1b), "ANSI leaked into check JSON");
     let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(parsed["schema"], "dockpulse.check/1");
@@ -165,7 +170,9 @@ fn check_from_demo_critical_violates_exit_1() {
     assert_eq!(parsed["evidence_sufficient"], true);
     let findings = parsed["findings"].as_array().unwrap();
     assert!(
-        findings.iter().any(|f| f["rule"] == "D005" && f["severity"] == "crit"),
+        findings
+            .iter()
+            .any(|f| f["rule"] == "D005" && f["severity"] == "crit"),
         "findings: {findings:?}"
     );
 }
@@ -182,7 +189,12 @@ fn check_from_demo_unhealthy_policy_passes_exit_0() {
         "--format",
         "json",
     ]);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(parsed["outcome"], "passed");
 }
@@ -196,7 +208,12 @@ fn check_from_minimal_warn_only() {
         "--fail-on",
         "critical",
     ]);
-    assert_eq!(crit.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&crit.stderr));
+    assert_eq!(
+        crit.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&crit.stderr)
+    );
     let text = String::from_utf8_lossy(&crit.stdout);
     assert!(text.contains("PASSED"), "text: {text}");
 
@@ -261,9 +278,14 @@ fn check_live_engine_unavailable_is_exit_2() {
         "json",
     ]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty(), "execution error must not emit a document");
     assert!(
-        String::from_utf8_lossy(&out.stderr).to_lowercase().contains("engine"),
+        out.stdout.is_empty(),
+        "execution error must not emit a document"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .to_lowercase()
+            .contains("engine"),
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -306,7 +328,11 @@ fn live_no_findings_is_exit_0() {
     assert!(outcome.evidence_sufficient);
     assert_eq!(outcome.containers, 1);
     assert_eq!(outcome.evaluated, 1);
-    assert!(outcome.findings.is_empty(), "findings: {:?}", outcome.findings);
+    assert!(
+        outcome.findings.is_empty(),
+        "findings: {:?}",
+        outcome.findings
+    );
     assert_eq!(exit_status(&policy_outcome(FailOn::Critical, &outcome)), 0);
 }
 
@@ -444,16 +470,10 @@ impl Engine for SlowPing {
     fn list_containers(&self) -> EngineFuture<'_, Vec<ContainerInfo>> {
         self.inner.list_containers()
     }
-    fn inspect_container<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerInfo> {
+    fn inspect_container<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerInfo> {
         self.inner.inspect_container(id)
     }
-    fn stats_once<'a>(
-        &'a self,
-        id: &'a ContainerId,
-    ) -> EngineFuture<'a, ContainerStatsRaw> {
+    fn stats_once<'a>(&'a self, id: &'a ContainerId) -> EngineFuture<'a, ContainerStatsRaw> {
         self.inner.stats_once(id)
     }
     fn events_since(
@@ -512,11 +532,8 @@ fn check_never_draws_a_frame() {
         ))
         .unwrap()
     };
-    let rendered = dockpulse::check::render_check(
-        &opts,
-        &outcome,
-        &policy_outcome(opts.fail_on, &outcome),
-    );
+    let rendered =
+        dockpulse::check::render_check(&opts, &outcome, &policy_outcome(opts.fail_on, &outcome));
     assert!(!rendered.contains('\u{1b}'));
     assert!(rendered.starts_with('{'));
 }

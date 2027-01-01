@@ -14,8 +14,8 @@ pub mod stats;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -26,10 +26,10 @@ use crate::{
     app::{event::AppEvent, state::ContainerId},
     clock::{Clock, TickMs},
     engine::{
-        discovery::{connect_source, EngineSource},
+        ConnectionState, ContainerInfo, Engine, EngineError, EngineHealth,
+        discovery::{EngineSource, connect_source},
         health::HealthMachine,
         stats::PrevSample,
-        ConnectionState, ContainerInfo, Engine, EngineError, EngineHealth,
     },
 };
 
@@ -198,8 +198,7 @@ impl EngineCollector {
         error: &EngineError,
     ) -> Duration {
         self.connected = false;
-        let delay = self.record_failure(tx, error, self.clock.now_tick());
-        delay
+        self.record_failure(tx, error, self.clock.now_tick())
     }
 
     /// One poll cycle against `engine`. See module docs for phase order.
@@ -252,9 +251,7 @@ impl EngineCollector {
         }
 
         // 2. Inventory (list + targeted inspects).
-        match inventory::fetch_inventory(engine, &self.known, &self.inspect_needed, timeout)
-            .await
-        {
+        match inventory::fetch_inventory(engine, &self.known, &self.inspect_needed, timeout).await {
             Ok(outcome) => {
                 self.record_success(tx, at_ms);
                 for id in &outcome.retry_inspect {
@@ -373,8 +370,7 @@ pub async fn run_engine_collector(
                 continue;
             }
             Err(_) => {
-                let delay =
-                    collector.record_connect_failure(&tx, &EngineError::Timeout);
+                let delay = collector.record_connect_failure(&tx, &EngineError::Timeout);
                 if sleep_or_cancel(delay, &cancel).await {
                     return;
                 }
