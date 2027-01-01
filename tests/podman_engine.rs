@@ -274,9 +274,15 @@ fn discovery_validates_socket_file_presence() {
     );
     let unique = std::env::temp_dir().join(unique_name);
     let unique_str = unique.to_str().expect("temp path is UTF-8");
-    assert!(!socket_exists(unique_str), "missing socket is not a candidate");
+    assert!(
+        !socket_exists(unique_str),
+        "missing socket is not a candidate"
+    );
     std::fs::write(&unique, b"").expect("create probe file");
-    assert!(socket_exists(unique_str), "present path counts as a candidate");
+    assert!(
+        socket_exists(unique_str),
+        "present path counts as a candidate"
+    );
     let _ = std::fs::remove_file(&unique);
 }
 
