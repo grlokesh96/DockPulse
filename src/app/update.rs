@@ -5,16 +5,22 @@ pub mod containers;
 pub mod overlays;
 pub mod ui;
 
+use std::sync::Arc;
+
 use super::{
     event::{AppEvent, Changed},
-    state::{AppState, FINDING_CAP, NOTICE_TTL_MS, Overlay},
+    state::{AppState, FINDING_CAP, NOTICE_TTL_MS, Overlay, Severity},
 };
 use crate::{
-    metrics::history::HostHistory,
+    cli::Mode,
+    metrics::{HostSample, history::HostHistory, source::HostError},
     replay::{Player, Snapshot},
     sanitize,
     ui::keys::{self, Action, Context},
 };
+
+/// Host values older than this (by app clock) are marked stale.
+pub const HOST_STALE_MS: u64 = 3_000;
 
 pub fn update(state: &mut AppState, event: AppEvent) -> Changed {
     match event {
@@ -24,6 +30,8 @@ pub fn update(state: &mut AppState, event: AppEvent) -> Changed {
             None => Changed::NONE,
         },
         AppEvent::Resize(_, _) => Changed::REDRAW,
+        AppEvent::HostSample(sample) => apply_host_sample(state, sample),
+        AppEvent::HostError(error) => apply_host_error(state, error),
         AppEvent::Shutdown => {
             state.quit = true;
             Changed::NONE
@@ -134,8 +142,70 @@ fn tick(state: &mut AppState, now: u64) -> Changed {
         .retain(|notice| now.saturating_sub(notice.born) < NOTICE_TTL_MS);
     let mut redraw = before != state.notices.len();
 
+    redraw |= stale_host_notice(state, now);
     redraw |= playback_tick(state, dt);
     Changed { redraw }
+}
+
+/// A live host that stopped delivering (collector alive but channel quiet)
+/// gets one stale notice per streak. Error events raise their own notice,
+/// so silence is only flagged when no failure was reported.
+fn stale_host_notice(state: &mut AppState, now: u64) -> bool {
+    if state.mode != Mode::Monitor || state.host_stale_notice_shown {
+        return false;
+    }
+    let Some(last_ok) = state.host_last_ok else {
+        return false;
+    };
+    if state.host_counters.consecutive_failures > 0 {
+        return false;
+    }
+    if now.saturating_sub(last_ok) <= HOST_STALE_MS {
+        return false;
+    }
+    state.host_stale_notice_shown = true;
+    state.notify("host metrics stale (no fresh samples)", Severity::Warn);
+    true
+}
+
+/// Accepts one collector sample. Display pause freezes the visible values
+/// (counters still account); platform strings are sanitized here.
+fn apply_host_sample(state: &mut AppState, sample: Arc<HostSample>) -> Changed {
+    state.host_counters.dropped_samples = state
+        .host_counters
+        .dropped_samples
+        .saturating_add(u64::from(sample.dropped_since_last));
+    if state.ui.paused {
+        return Changed::NONE;
+    }
+    let clean = sanitize::sanitize_host(&sample);
+    let stamp = if clean.at_ms > 0 {
+        clean.at_ms
+    } else {
+        state.now
+    };
+    state.history.push(&clean);
+    state.host_last_ok = Some(stamp);
+    state.host_counters.consecutive_failures = 0;
+    state.host_error_notice_shown = false;
+    state.host_stale_notice_shown = false;
+    state.host = clean;
+    Changed::REDRAW
+}
+
+/// A failed refresh keeps the previous values on screen. Only the first
+/// failure of a streak raises a notice.
+fn apply_host_error(state: &mut AppState, error: HostError) -> Changed {
+    state.host_counters.failed_samples = state.host_counters.failed_samples.saturating_add(1);
+    state.host_counters.consecutive_failures =
+        state.host_counters.consecutive_failures.saturating_add(1);
+    if !state.host_error_notice_shown {
+        state.host_error_notice_shown = true;
+        state.notify(sanitize::sanitize_text(&error.to_string()), Severity::Warn);
+        Changed::REDRAW
+    } else {
+        Changed::NONE
+    }
 }
 
 /// Runs `f` with the replay player temporarily moved out of the state, so the
@@ -181,6 +251,8 @@ pub fn rebuild_from_replay_if_demo(state: &mut AppState) {
 pub(crate) fn rebuild_from_replay(state: &mut AppState) {
     with_replay(state, |player, state| {
         state.history = HostHistory::new();
+        state.host_last_ok = None;
+        state.host_counters = super::state::DropCounters::default();
         state.logs.clear();
         state.findings.clear();
         match player.current_index() {
@@ -196,8 +268,11 @@ pub(crate) fn rebuild_from_replay(state: &mut AppState) {
 
 /// Applies one absolute snapshot. Every string from the script is sanitized here.
 pub(crate) fn apply_snapshot(state: &mut AppState, snapshot: &Snapshot) {
-    state.host = snapshot.host.clone();
+    state.host = sanitize::sanitize_host(&snapshot.host);
     state.history.push(&snapshot.host);
+    if snapshot.host.at_ms > 0 {
+        state.host_last_ok = Some(snapshot.host.at_ms);
+    }
     state.containers.reconcile(
         snapshot
             .containers

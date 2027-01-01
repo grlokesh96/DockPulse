@@ -79,13 +79,51 @@ fn host_at(t: u64) -> HostSample {
     };
     let rx = (1_100 + (t * 37) % 300) * 1_000;
     let tx = (300 + (t * 13) % 90) * 1_000;
+    let swap_total = 2 * GIB;
+    let swap_used = swap_total * mem / 2_000;
     HostSample {
+        at_ms: t * 1_000,
         cpu_pct: Some(tenths(cpu)),
+        per_core_pct: vec![
+            tenths(cpu),
+            tenths(cpu.saturating_sub(50)),
+            tenths(cpu.saturating_sub(100)),
+            tenths(cpu.saturating_sub(150)),
+        ],
         mem_pct: Some(tenths(mem)),
         mem_used: Some(HOST_MEM_TOTAL * mem / 1_000),
         mem_total: Some(HOST_MEM_TOTAL),
+        mem_available: Some(HOST_MEM_TOTAL * (1_000 - mem) / 1_000),
+        mem_free: Some(HOST_MEM_TOTAL * (1_000 - mem) / 2_000),
+        swap_pct: Some(tenths(mem / 2)),
+        swap_used: Some(swap_used),
+        swap_total: Some(swap_total),
+        load1: Some(tenths(cpu) / 25.0),
+        uptime_s: Some(t + 86_400),
         net_rx_bps: Some(rx as f32),
         net_tx_bps: Some(tx as f32),
+        disk_read_bps: Some((rx / 2) as f32),
+        disk_write_bps: Some((tx / 2) as f32),
+        mounts: vec![crate::metrics::MountUsage {
+            name: Arc::from("sda1"),
+            mount_point: Arc::from("/"),
+            used: 120 * GIB / 2,
+            total: 120 * GIB,
+            available: 60 * GIB,
+            used_pct: 50.0,
+        }],
+        networks: vec![crate::metrics::NetworkSample {
+            name: Arc::from("eth0"),
+            rx_bytes: rx * (t + 1),
+            tx_bytes: tx * (t + 1),
+            rx_packets: (t + 1) * 10,
+            tx_packets: (t + 1) * 4,
+            rx_bps: Some(rx),
+            tx_bps: Some(tx),
+        }],
+        os: None,
+        kernel: None,
+        dropped_since_last: 0,
     }
 }
 

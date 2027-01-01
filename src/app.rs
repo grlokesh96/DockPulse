@@ -27,9 +27,13 @@ use tokio::{
 };
 
 use crate::{
-    cli::Settings,
+    cli::{Mode, Settings},
     clock::{Clock, RealClock},
     error::AppError,
+    metrics::{
+        collector::{HOST_QUEUE, run_host_collector},
+        host::SysinfoSource,
+    },
     terminal::{CrosstermTerminal, TerminalGuard},
     ui,
 };
@@ -105,20 +109,62 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
         .map_err(AppError::from)
         .map_err(|error| error.context("could not start runtime"))?;
 
-    let clock = RealClock::new();
-    let result = runtime.block_on(run_loop(
-        &mut state,
-        &mut rx,
-        &clock,
-        &interrupt.flag(),
-        |state| {
-            terminal
-                .draw(|frame| ui::render(frame, state))
-                .map(|_| ())
-                .map_err(AppError::from)
-                .map_err(|error| error.context("could not draw terminal UI"))
-        },
-    ));
+    let clock = Arc::new(RealClock::new());
+    let (host_tx, host_rx) = mpsc::channel(HOST_QUEUE);
+    let mut host_tx = Some(host_tx);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let result = runtime.block_on(async {
+        // Monitor mode collects real host metrics on a background task
+        // (refreshes run in the blocking pool). Demo mode is scripted
+        // replay and must not touch the real machine, so it gets no
+        // collector; its channel simply never receives.
+        let collector = (settings.mode == Mode::Monitor).then(|| {
+            let cancel = Arc::clone(&cancel);
+            let clock: Arc<dyn Clock> = clock.clone();
+            let host_tx = host_tx.take().expect("host sender present once");
+            tokio::spawn(async move {
+                // Constructing the source does its own baseline refreshes;
+                // keep even that off the event-loop path.
+                let Some(source) = tokio::task::spawn_blocking(SysinfoSource::new).await.ok()
+                else {
+                    return;
+                };
+                run_host_collector(
+                    source,
+                    Duration::from_millis(settings.refresh_ms),
+                    clock,
+                    host_tx,
+                    cancel,
+                )
+                .await;
+            })
+        });
+        if settings.mode != Mode::Monitor {
+            drop(host_tx.take());
+        }
+
+        let loop_result = run_loop(
+            &mut state,
+            &mut rx,
+            host_rx,
+            &*clock,
+            &interrupt.flag(),
+            |state| {
+                terminal
+                    .draw(|frame| ui::render(frame, state))
+                    .map(|_| ())
+                    .map_err(AppError::from)
+                    .map_err(|error| error.context("could not draw terminal UI"))
+            },
+        )
+        .await;
+
+        cancel.store(true, Ordering::Relaxed);
+        if let Some(collector) = collector {
+            let _ = tokio::time::timeout(Duration::from_millis(250), collector).await;
+        }
+        loop_result
+    });
 
     stop_input.store(true, Ordering::Relaxed);
     // Dropping the runtime here abandons any pending work; the input thread exits on its next poll.
@@ -134,6 +180,7 @@ fn run_ui(settings: Settings, interrupt: &Interrupt) -> Result<(), AppError> {
 pub async fn run_loop<D>(
     state: &mut AppState,
     rx: &mut mpsc::Receiver<AppEvent>,
+    mut host_rx: mpsc::Receiver<AppEvent>,
     clock: &dyn Clock,
     interrupt: &AtomicBool,
     mut draw: D,
@@ -146,6 +193,9 @@ where
     let mut frames: Interval = interval(FRAME_BUDGET);
     frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut dirty = true;
+    // A closed host channel (collector finished) must not quit the session:
+    // the dashboard stays up with stale/empty host values.
+    let mut host_open = true;
 
     loop {
         if state.quit {
@@ -164,6 +214,28 @@ where
                     match rx.try_recv() {
                         Ok(event) => dirty |= update::update(state, event).redraw,
                         Err(_) => break,
+                    }
+                }
+            }
+            received = host_rx.recv(), if host_open => {
+                match received {
+                    Some(event) => {
+                        dirty |= update::update(state, event).redraw;
+                        // Drain queued samples too, but cap the batch so a
+                        // collector burst cannot starve input or frames.
+                        for _ in 1..DRAIN_LIMIT {
+                            match host_rx.try_recv() {
+                                Ok(event) => dirty |= update::update(state, event).redraw,
+                                Err(mpsc::error::TryRecvError::Empty) => break,
+                                Err(mpsc::error::TryRecvError::Disconnected) => {
+                                    host_open = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        host_open = false;
                     }
                 }
             }

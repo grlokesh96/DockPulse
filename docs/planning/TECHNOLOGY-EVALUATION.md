@@ -23,7 +23,7 @@ Observed upstream state (informational, not a recommendation to jump versions):
 | clap | 4.5.23 | 4.6.x | minor |
 | tokio | not yet a dependency | 1.55.0 | feature list fixed in this document |
 | bollard | not yet | 0.22.0 (repo `fussybeaver/bollard`) | default features `http`,`pipe` |
-| sysinfo | not yet | 0.40.5 | default features include `gpu`,`component`,`user` → must disable |
+| sysinfo | =0.40.5 | 0.40.5 | added in Phase 02 with `system,disk,network` only `[verified: cargo tree -e features -i sysinfo]`; note its declared `rust-version = 1.95` raises the effective build MSRV above the package's stated 1.85 |
 | serde | not yet | 1.0.230 | |
 | serde_json | not yet | (follows serde) | |
 | anyhow / thiserror | not yet | 1.0.105 / 2.0.24 | |
@@ -163,6 +163,12 @@ Runtime overhead · Maintenance · Cross-platform · Security · Phase**.
   per-disk I/O on some macOS).
 - **Security**: reads system files; no elevated privileges.
 - **Phase**: 02.
+- **Phase 02 outcome**: added as `sysinfo = "=0.40.5"` with
+  `default-features = false`, features `["system", "disk", "network"]`
+  only, exactly as evaluated above. All calls are isolated in
+  `src/metrics/host.rs` behind the `HostSource` trait; refreshes run in
+  `spawn_blocking`. Resolved version recorded here per AGENTS.md rule 10:
+  **sysinfo 0.40.5** (lockfile-pinned).
 
 ### 2.7 `futures-util` 0.3.x (add in Phase 03)
 

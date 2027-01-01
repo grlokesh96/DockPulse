@@ -56,7 +56,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
     if table.total() == 0 {
         let message = match state.engine {
             EngineStatus::NotConnected => {
-                "engine not connected - container monitoring arrives in Phase 02. Host-only view."
+                "engine not connected - container monitoring arrives in Phase 03. Host-only view."
             }
             EngineStatus::Scripted => "no containers in this source",
         };

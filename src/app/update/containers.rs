@@ -130,6 +130,7 @@ mod tests {
             theme: ThemeKind::Dark,
             ascii: false,
             alt_screen: true,
+            refresh_ms: 1_000,
         })
     }
 

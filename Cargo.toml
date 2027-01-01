@@ -14,6 +14,9 @@ ratatui = { version = "=0.29.0", default-features = false, features = ["crosster
 # Pinned to 1.50.0 (not latest) because it is the release whose tokio-macros is available in the
 # verified vendor set; see docs/planning/TECHNOLOGY-EVALUATION.md section 2.4.
 tokio = { version = "=1.50.0", default-features = false, features = ["macros", "rt", "sync", "time"] }
+# Phase 02 host metrics. Exact pin per docs/planning/TECHNOLOGY-EVALUATION.md §2.6;
+# smallest feature set only (never gpu/component/user). Resolved: sysinfo 0.40.5.
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system", "disk", "network"] }
 
 [dev-dependencies]
 tokio = { version = "=1.50.0", default-features = false, features = ["macros", "rt", "sync", "time", "test-util"] }

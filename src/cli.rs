@@ -63,6 +63,10 @@ pub struct Cli {
     /// Reserved for plain-text output; no effect yet.
     #[arg(long, global = true)]
     pub plain: bool,
+
+    /// Host sampling interval in milliseconds (monitor mode; minimum 250).
+    #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(250..=60_000), default_value_t = 1_000)]
+    pub refresh_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Subcommand)]
@@ -81,6 +85,8 @@ pub struct Settings {
     pub theme: ThemeKind,
     pub ascii: bool,
     pub alt_screen: bool,
+    /// Host sampling interval in milliseconds, already clamped to >= 250.
+    pub refresh_ms: u64,
 }
 
 pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -99,6 +105,7 @@ impl Cli {
             theme: resolve_theme(self.theme, env),
             ascii: self.ascii || !locale_is_utf8(env),
             alt_screen: !self.no_alt_screen,
+            refresh_ms: self.refresh_ms.max(250),
         }
     }
 }
@@ -241,6 +248,16 @@ mod tests {
         assert!(cli.settings(&env_with(&[("LANG", "C")])).ascii);
         assert!(!cli.settings(&env_with(&[("LANG", "en_US.UTF-8")])).ascii);
         assert!(cli.settings(&no_env).ascii);
+    }
+
+    #[test]
+    fn refresh_ms_defaults_and_is_range_checked() {
+        let default = Cli::try_parse_from(["dockpulse"]).expect("parse");
+        assert_eq!(default.settings(&no_env).refresh_ms, 1_000);
+        let fast = Cli::try_parse_from(["dockpulse", "--refresh-ms", "250"]).expect("parse");
+        assert_eq!(fast.settings(&no_env).refresh_ms, 250);
+        assert!(Cli::try_parse_from(["dockpulse", "--refresh-ms", "100"]).is_err());
+        assert!(Cli::try_parse_from(["dockpulse", "--refresh-ms", "999999"]).is_err());
     }
 
     #[test]

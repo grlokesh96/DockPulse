@@ -13,7 +13,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
         return;
     }
     let engine = match state.engine {
-        EngineStatus::NotConnected => "engine: not connected (Phase 02)",
+        EngineStatus::NotConnected => "engine: not connected",
         EngineStatus::Scripted => "source: scripted",
     };
     let mut spans = vec![
@@ -22,6 +22,13 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: &Theme
         Span::raw(" | "),
         Span::raw(engine),
     ];
+    if let (Some(os), Some(kernel)) = (&state.host.os, &state.host.kernel) {
+        spans.push(Span::raw(" | "));
+        spans.push(Span::raw(format!("{os} {kernel}")));
+    } else if let Some(os) = &state.host.os {
+        spans.push(Span::raw(" | "));
+        spans.push(Span::raw(format!("{os}")));
+    }
     if let Some(player) = &state.replay {
         spans.push(Span::raw(" | "));
         spans.push(Span::styled(

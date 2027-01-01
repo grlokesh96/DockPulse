@@ -59,6 +59,7 @@ impl<T> Ring<T> {
 pub struct HostHistory {
     pub cpu: Ring<Option<f32>>,
     pub mem: Ring<Option<f32>>,
+    pub swap: Ring<Option<f32>>,
     pub net_rx: Ring<Option<f32>>,
     pub net_tx: Ring<Option<f32>>,
 }
@@ -70,6 +71,7 @@ impl HostHistory {
         Self {
             cpu: Ring::with_capacity(Self::CAPACITY),
             mem: Ring::with_capacity(Self::CAPACITY),
+            swap: Ring::with_capacity(Self::CAPACITY),
             net_rx: Ring::with_capacity(Self::CAPACITY),
             net_tx: Ring::with_capacity(Self::CAPACITY),
         }
@@ -78,6 +80,7 @@ impl HostHistory {
     pub fn push(&mut self, sample: &HostSample) {
         self.cpu.push(sample.cpu_pct);
         self.mem.push(sample.mem_pct);
+        self.swap.push(sample.swap_pct);
         self.net_rx.push(sample.net_rx_bps);
         self.net_tx.push(sample.net_tx_bps);
     }
@@ -85,6 +88,7 @@ impl HostHistory {
     pub fn clear(&mut self) {
         self.cpu.clear();
         self.mem.clear();
+        self.swap.clear();
         self.net_rx.clear();
         self.net_tx.clear();
     }
@@ -125,6 +129,49 @@ mod tests {
         ring.push(7);
         assert_eq!(ring.capacity(), 1);
         assert_eq!(ring.iter().copied().collect::<Vec<_>>(), vec![7]);
+    }
+
+    #[test]
+    fn history_preserves_none_as_gaps() {
+        let mut history = HostHistory::new();
+        history.push(&HostSample {
+            cpu_pct: Some(10.0),
+            ..HostSample::default()
+        });
+        history.push(&HostSample::default()); // unavailable sample
+        history.push(&HostSample {
+            cpu_pct: Some(20.0),
+            ..HostSample::default()
+        });
+        let cpu: Vec<Option<f32>> = history.cpu.iter().copied().collect();
+        assert_eq!(cpu, [Some(10.0), None, Some(20.0)]);
+    }
+
+    #[test]
+    fn history_caps_at_configured_samples() {
+        let mut history = HostHistory::new();
+        let capacities: Vec<usize> = [
+            history.cpu.capacity(),
+            history.mem.capacity(),
+            history.swap.capacity(),
+            history.net_rx.capacity(),
+            history.net_tx.capacity(),
+        ]
+        .to_vec();
+        assert!(capacities.iter().all(|c| *c == HostHistory::CAPACITY));
+        for _ in 0..(HostHistory::CAPACITY * 3) {
+            history.push(&HostSample::default());
+        }
+        assert_eq!(history.cpu.capacity(), HostHistory::CAPACITY);
+        assert_eq!(history.cpu.len(), HostHistory::CAPACITY);
+        assert_eq!(history.swap.len(), HostHistory::CAPACITY);
+    }
+
+    #[test]
+    fn empty_history_has_no_samples() {
+        let history = HostHistory::new();
+        assert!(history.cpu.is_empty());
+        assert_eq!(history.cpu.iter().count(), 0);
     }
 
     #[test]

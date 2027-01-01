@@ -1,10 +1,13 @@
 # DockPulse
 Your containers. Your terminal. Complete visibility.
 
-## Phase 00 quick start
+## Quick start
 
-DockPulse Phase 00 is a minimal Rust 2024 binary. It does not connect to Docker,
-Podman, a database, or a network service yet.
+DockPulse is a Rust 2024 terminal monitor. As of Phase 02, `monitor` shows
+real host metrics (CPU, memory, swap, disks, network) sampled in the
+background via `sysinfo`; it does not connect to Docker or Podman yet
+(container monitoring arrives in Phase 03). Sampling interval defaults to
+1 s and can be set with `--refresh-ms` (minimum 250).
 
 Prerequisites: stable Rust 1.85 or newer (the first stable release with Rust 2024
 support), plus Cargo and rustfmt/clippy for the checks below.
@@ -56,16 +59,17 @@ See [PROGRESS.md](PROGRESS.md) for the current verification status and
 [ADR 0001](docs/adr/0001-phase-00-cli-terminal.md) for dependency and terminal
 lifecycle decisions.
 
-## Phase 00 scope
+## Current scope
 
-The screen only identifies the active mode and quit keys. Collectors, workload
-integration, incident replay, bounded metric channels, and performance
-measurements belong to later phases. No real workload mutations are performed.
+Phases 00–02: terminal lifecycle, the interactive dashboard with the offline
+demo, and real host resource monitoring. Unsupported metrics render as `-`,
+never as fabricated zeros. Container/engine monitoring, logs, diagnostics,
+and recording belong to later phases. No workload mutations are performed.
 
 ## Documentation
 
-The architecture and phase-by-phase implementation plan are complete; no phase
-after 00 has been implemented yet.
+The architecture and phase-by-phase implementation plan are complete; phases
+00–02 are implemented (see `PROGRESS.md` for what is verified per platform).
 
 | Start here | Contents |
 |------------|----------|
@@ -79,5 +83,6 @@ after 00 has been implemented yet.
 | [AGENTS.md](AGENTS.md) | Invariants and working rules for anyone changing the code |
 
 Performance figures in the planning documents are targets with stated measurement
-methodology. The only measured value so far is this phase's release binary size
-(about 1.15 MiB); resident memory, CPU, startup, and input latency are unmeasured.
+methodology. Measured so far: release binary size and host-refresh cost (see
+`PROGRESS.md`); resident memory, idle CPU, startup, and input latency are
+unmeasured.
